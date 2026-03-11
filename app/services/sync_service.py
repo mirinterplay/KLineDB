@@ -1,0 +1,293 @@
+"""Service layer for synchronization workflows.
+
+Implements full/incremental K-line sync and stock-list reconciliation, including
+execution logging and new/delisted stock handling.
+"""
+
+from __future__ import annotations
+
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from dataclasses import dataclass
+from datetime import date
+from uuid import uuid4
+
+from sqlalchemy import text
+from sqlalchemy.orm import Session
+
+from app.core.config import get_settings
+from app.repositories.kline_repo import KlineRepository
+from app.repositories.log_repo import SyncLogRepository
+from app.repositories.stock_repo import StockRepository
+from collector.kline_collector import KlineCollector
+
+settings = get_settings()
+
+
+@dataclass
+class SyncSummary:
+    """Synchronization result summary.
+
+    Attributes:
+        total: Total number of processed stock codes.
+        success: Number of successful stock tasks.
+        failed: Number of failed stock tasks.
+        records: Total affected K-line rows.
+    """
+
+    total: int
+    success: int
+    failed: int
+    records: int
+
+
+class SyncService:
+    """Application service for synchronization tasks.
+
+    Args:
+        db: SQLAlchemy session.
+        collector: Optional K-line collector implementation.
+    """
+
+    def __init__(self, db: Session, collector: KlineCollector | None = None) -> None:
+        self.db = db
+        self.collector = collector or KlineCollector()
+        self.stock_repo = StockRepository(db)
+        self.kline_repo = KlineRepository(db)
+        self.log_repo = SyncLogRepository(db)
+
+    def sync_kline_full(self, task_name: str = 'sync_kline_full') -> SyncSummary:
+        """Run full historical K-line synchronization.
+
+        Args:
+            task_name: Task name used in log records.
+
+        Returns:
+            Aggregate synchronization summary.
+        """
+        codes = self.stock_repo.list_active_codes()
+        return self._sync_codes(
+            task_name=task_name,
+            codes=codes,
+            limit=settings.full_sync_limit,
+        )
+
+    def sync_kline_increment(self, task_name: str = 'sync_kline_increment') -> SyncSummary:
+        """Run incremental K-line synchronization.
+
+        Args:
+            task_name: Task name used in log records.
+
+        Returns:
+            Aggregate synchronization summary.
+        """
+        codes = self.stock_repo.list_active_codes()
+        return self._sync_codes(
+            task_name=task_name,
+            codes=codes,
+            limit=settings.increment_limit,
+            incremental=True,
+        )
+
+    def clear_test_data(
+        self,
+        clear_stock_basic: bool = True,
+        clear_kline: bool = True,
+        clear_logs: bool = True,
+        clear_tasks: bool = False,
+    ) -> dict[str, int]:
+        """Clear tables for test purpose.
+
+        Args:
+            clear_stock_basic: Whether to delete ``stock_basic`` data.
+            clear_kline: Whether to delete ``stock_kline_day`` data.
+            clear_logs: Whether to delete ``data_sync_log`` data.
+            clear_tasks: Whether to delete ``sync_task_config`` data.
+
+        Returns:
+            Deleted row counts by table name.
+        """
+        deleted = {
+            'stock_basic': 0,
+            'stock_kline_day': 0,
+            'data_sync_log': 0,
+            'sync_task_config': 0,
+        }
+
+        if clear_kline:
+            result = self.db.execute(text('DELETE FROM stock_kline_day'))
+            deleted['stock_kline_day'] = result.rowcount or 0
+
+        if clear_stock_basic:
+            result = self.db.execute(text('DELETE FROM stock_basic'))
+            deleted['stock_basic'] = result.rowcount or 0
+
+        if clear_logs:
+            result = self.db.execute(text('DELETE FROM data_sync_log'))
+            deleted['data_sync_log'] = result.rowcount or 0
+
+        if clear_tasks:
+            result = self.db.execute(text('DELETE FROM sync_task_config'))
+            deleted['sync_task_config'] = result.rowcount or 0
+
+        self.db.commit()
+        return deleted
+
+    def _sync_codes(
+        self,
+        task_name: str,
+        codes: list[str],
+        limit: int,
+        incremental: bool = False,
+    ) -> SyncSummary:
+        """Synchronize K-line data for a list of stock codes.
+
+        Args:
+            task_name: Task name used in log records.
+            codes: Stock codes to synchronize.
+            limit: Request window passed to data provider.
+            incremental: Whether to filter rows newer than local max date.
+
+        Returns:
+            Aggregate synchronization summary.
+        """
+        if not codes:
+            return SyncSummary(total=0, success=0, failed=0, records=0)
+
+        run_id = uuid4().hex
+        total = len(codes)
+        success = 0
+        failed = 0
+        records = 0
+        latest_map: dict[str, date | None] = {}
+
+        if incremental:
+            for code in codes:
+                latest_map[code] = self.kline_repo.get_latest_trade_date(code, fq=settings.default_fq)
+
+        def do_one(code: str) -> tuple[str, list[dict], str | None]:
+            """Fetch and filter rows for one stock code.
+
+            Args:
+                code: Stock code.
+
+            Returns:
+                Tuple of stock code, candidate row list, and optional error text.
+            """
+            try:
+                rows = self.collector.fetch_kline_rows(
+                    code=code,
+                    cate='stock',
+                    fq=settings.default_fq,
+                    kline_type=settings.default_type,
+                    limit=limit,
+                )
+
+                latest = latest_map.get(code)
+                if latest:
+                    rows = [row for row in rows if row['trade_date'] > latest]
+
+                return code, rows, None
+            except Exception as exc:  # noqa: BLE001
+                return code, [], str(exc)
+
+        with ThreadPoolExecutor(max_workers=settings.max_workers) as pool:
+            futures = {pool.submit(do_one, code): code for code in codes}
+            for future in as_completed(futures):
+                code, rows, err = future.result()
+                if err:
+                    failed += 1
+                    log = self.log_repo.create(
+                        task_name=task_name,
+                        run_id=run_id,
+                        code=code,
+                        status='running',
+                    )
+                    self.log_repo.finish(log, status='failed', msg=err, records=0)
+                else:
+                    written = self.kline_repo.upsert_batch(rows)
+                    success += 1
+                    records += written
+                    log = self.log_repo.create(
+                        task_name=task_name,
+                        run_id=run_id,
+                        code=code,
+                        status='running',
+                    )
+                    self.log_repo.finish(log, status='success', records=written)
+
+                self.db.commit()
+
+        return SyncSummary(total=total, success=success, failed=failed, records=records)
+
+    def sync_stock_list(
+        self,
+        stocks: list[dict],
+        task_name: str = 'sync_stock_list',
+    ) -> dict:
+        """Synchronize stock master list and mark delisted stocks.
+
+        Args:
+            stocks: Raw stock list payload from provider.
+            task_name: Task name used in log records.
+
+        Returns:
+            Dictionary with inserted, updated, and delisted counts.
+        """
+        run_id = uuid4().hex
+        seen_codes: set[str] = set()
+        inserted = 0
+        updated = 0
+
+        for item in stocks:
+            code = str(item.get('code', '')).strip()
+            if not code:
+                continue
+
+            seen_codes.add(code)
+            existed = self.stock_repo.get_by_code(code)
+            self.stock_repo.upsert(
+                code=code,
+                name=str(item.get('name', '')).strip(),
+                cate=str(item.get('cate', 'stock')).strip() or 'stock',
+                exchange=item.get('exchange'),
+                list_date=_parse_date(item.get('list_date')),
+                delist_date=_parse_date(item.get('delist_date')),
+                status=1,
+                remark=item.get('remark'),
+            )
+            if existed is None:
+                inserted += 1
+            else:
+                updated += 1
+
+        delisted = self.stock_repo.mark_delisted_codes(seen_codes)
+        log = self.log_repo.create(task_name=task_name, run_id=run_id, status='running')
+        self.log_repo.finish(
+            log,
+            status='success',
+            records=inserted + updated + delisted,
+            msg=f'inserted={inserted},updated={updated},delisted={delisted}',
+        )
+        self.db.commit()
+        return {
+            'inserted': inserted,
+            'updated': updated,
+            'delisted': delisted,
+        }
+
+
+def _parse_date(value: str | None) -> date | None:
+    """Parse an ISO date string.
+
+    Args:
+        value: Date string in ``YYYY-MM-DD`` format.
+
+    Returns:
+        Parsed ``date`` value, or ``None`` if input is empty/invalid.
+    """
+    if not value:
+        return None
+    try:
+        return date.fromisoformat(value)
+    except ValueError:
+        return None
