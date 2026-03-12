@@ -3,7 +3,11 @@
 Fetches stock list payload used for IPO and delisting reconciliation.
 """
 
+import logging
+
 from collector.jvq_client import JVQClient
+
+logger = logging.getLogger(__name__)
 
 
 class StockCollector:
@@ -26,16 +30,32 @@ class StockCollector:
         data = response.get('data', {})
         rows = data.get('list', [])
 
+        if not isinstance(rows, list):
+            logger.warning('Invalid industry data.list payload: %r', rows)
+            return []
+
         stocks: list[dict] = []
-        for row in rows:
-            if len(row) < 2:
+        invalid_rows = 0
+        for index, row in enumerate(rows):
+            if not isinstance(row, (list, tuple)):
+                invalid_rows += 1
+                logger.warning('Invalid stock row at index=%s: %r', index, row)
                 continue
+
+            if len(row) < 2:
+                invalid_rows += 1
+                logger.warning('Short stock row at index=%s: %r', index, row)
+                continue
+
             code = str(row[0]).strip()
             name = str(row[1]).strip()
             industry = str(row[2]).strip() if len(row) > 2 else ''
             float_shares = str(row[3]).strip() if len(row) > 3 else ''
             if not code:
+                invalid_rows += 1
+                logger.warning('Empty-code stock row at index=%s: %r', index, row)
                 continue
+
             stocks.append(
                 {
                     'code': code,
@@ -45,6 +65,10 @@ class StockCollector:
                     'remark': f'industry={industry};float_shares={float_shares}',
                 }
             )
+
+        if invalid_rows > 0:
+            logger.warning('Stock list normalization skipped %s invalid rows.', invalid_rows)
+
         return stocks
 
 

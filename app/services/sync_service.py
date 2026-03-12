@@ -6,7 +6,8 @@ execution logging and new/delisted stock handling.
 
 from __future__ import annotations
 
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+import logging
 from dataclasses import dataclass
 from datetime import date
 from uuid import uuid4
@@ -21,6 +22,7 @@ from app.repositories.stock_repo import StockRepository
 from collector.kline_collector import KlineCollector
 
 settings = get_settings()
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -28,16 +30,22 @@ class SyncSummary:
     """Synchronization result summary.
 
     Attributes:
-        total: Total number of processed stock codes.
+        total: Total number of planned stock codes.
+        processed: Number of processed stock codes.
         success: Number of successful stock tasks.
         failed: Number of failed stock tasks.
         records: Total affected K-line rows.
+        failed_codes: Failed stock codes.
+        aborted: Whether synchronization stopped early due to repeated failures.
     """
 
     total: int
+    processed: int
     success: int
     failed: int
     records: int
+    failed_codes: list[str]
+    aborted: bool
 
 
 class SyncService:
@@ -65,6 +73,7 @@ class SyncService:
             Aggregate synchronization summary.
         """
         codes = self.stock_repo.list_active_codes()
+        logger.info('sync_kline_full start: active_codes=%s', len(codes))
         return self._sync_codes(
             task_name=task_name,
             codes=codes,
@@ -81,6 +90,7 @@ class SyncService:
             Aggregate synchronization summary.
         """
         codes = self.stock_repo.list_active_codes()
+        logger.info('sync_kline_increment start: active_codes=%s', len(codes))
         return self._sync_codes(
             task_name=task_name,
             codes=codes,
@@ -151,13 +161,25 @@ class SyncService:
             Aggregate synchronization summary.
         """
         if not codes:
-            return SyncSummary(total=0, success=0, failed=0, records=0)
+            return SyncSummary(
+                total=0,
+                processed=0,
+                success=0,
+                failed=0,
+                records=0,
+                failed_codes=[],
+                aborted=False,
+            )
 
         run_id = uuid4().hex
         total = len(codes)
         success = 0
         failed = 0
         records = 0
+        failed_codes: list[str] = []
+        failure_streak = 0
+        failure_streak_limit = max(10, settings.max_workers * 3)
+        aborted = False
         latest_map: dict[str, date | None] = {}
 
         if incremental:
@@ -191,33 +213,87 @@ class SyncService:
                 return code, [], str(exc)
 
         with ThreadPoolExecutor(max_workers=settings.max_workers) as pool:
-            futures = {pool.submit(do_one, code): code for code in codes}
-            for future in as_completed(futures):
-                code, rows, err = future.result()
-                if err:
-                    failed += 1
-                    log = self.log_repo.create(
-                        task_name=task_name,
-                        run_id=run_id,
-                        code=code,
-                        status='running',
-                    )
-                    self.log_repo.finish(log, status='failed', msg=err, records=0)
-                else:
-                    written = self.kline_repo.upsert_batch(rows)
-                    success += 1
-                    records += written
-                    log = self.log_repo.create(
-                        task_name=task_name,
-                        run_id=run_id,
-                        code=code,
-                        status='running',
-                    )
-                    self.log_repo.finish(log, status='success', records=written)
+            code_iter = iter(codes)
+            futures: dict = {}
 
-                self.db.commit()
+            def submit_next() -> bool:
+                if aborted:
+                    return False
+                try:
+                    next_code = next(code_iter)
+                except StopIteration:
+                    return False
+                futures[pool.submit(do_one, next_code)] = next_code
+                return True
 
-        return SyncSummary(total=total, success=success, failed=failed, records=records)
+            while len(futures) < max(1, settings.max_workers) and submit_next():
+                pass
+
+            while futures:
+                done, _ = wait(set(futures.keys()), return_when=FIRST_COMPLETED)
+                for future in done:
+                    code, rows, err = future.result()
+                    futures.pop(future, None)
+
+                    if err:
+                        failed += 1
+                        failed_codes.append(code)
+                        failure_streak += 1
+                        log = self.log_repo.create(
+                            task_name=task_name,
+                            run_id=run_id,
+                            code=code,
+                            status='running',
+                        )
+                        self.log_repo.finish(log, status='failed', msg=err, records=0)
+
+                        if failure_streak >= failure_streak_limit and not aborted:
+                            aborted = True
+                            logger.error(
+                                'sync task aborted by failure streak: task=%s streak=%s limit=%s',
+                                task_name,
+                                failure_streak,
+                                failure_streak_limit,
+                            )
+                    else:
+                        failure_streak = 0
+                        written = self.kline_repo.upsert_batch(rows)
+                        success += 1
+                        records += written
+                        log = self.log_repo.create(
+                            task_name=task_name,
+                            run_id=run_id,
+                            code=code,
+                            status='running',
+                        )
+                        self.log_repo.finish(log, status='success', records=written)
+
+                    self.db.commit()
+
+                    if not aborted:
+                        submit_next()
+
+        processed = success + failed
+        logger.info(
+            'sync task finished: task=%s total=%s processed=%s success=%s failed=%s records=%s aborted=%s failed_codes=%s',
+            task_name,
+            total,
+            processed,
+            success,
+            failed,
+            records,
+            aborted,
+            failed_codes,
+        )
+        return SyncSummary(
+            total=total,
+            processed=processed,
+            success=success,
+            failed=failed,
+            records=records,
+            failed_codes=failed_codes,
+            aborted=aborted,
+        )
 
     def sync_stock_list(
         self,

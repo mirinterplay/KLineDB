@@ -1,6 +1,7 @@
 """Manual synchronization API routes."""
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+import logging
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
@@ -10,6 +11,16 @@ from collector.stock_collector import StockCollector
 
 router = APIRouter(prefix='/sync', tags=['sync'])
 settings = get_settings()
+logger = logging.getLogger(__name__)
+
+
+def _reject_codes_query(request: Request) -> None:
+    """Reject deprecated codes query parameter for sync endpoints."""
+    if request.query_params.get('codes') is not None:
+        raise HTTPException(
+            status_code=400,
+            detail='`codes` query parameter is disabled. Use full-market sync endpoints without codes.',
+        )
 
 
 @router.post('/stock-list')
@@ -27,6 +38,7 @@ def sync_stock_list(db: Session = Depends(get_db_session)):
     """
     service = SyncService(db)
     try:
+        logger.info('manual trigger: /sync/stock-list')
         stocks = StockCollector().fetch_stock_list()
         return service.sync_stock_list(stocks=stocks)
     except Exception as exc:  # noqa: BLE001
@@ -34,7 +46,10 @@ def sync_stock_list(db: Session = Depends(get_db_session)):
 
 
 @router.post('/kline/full')
-def sync_kline_full(db: Session = Depends(get_db_session)):
+def sync_kline_full(
+    request: Request,
+    db: Session = Depends(get_db_session),
+):
     """Trigger full K-line synchronization manually.
 
     Args:
@@ -43,13 +58,18 @@ def sync_kline_full(db: Session = Depends(get_db_session)):
     Returns:
         Summary dictionary for full sync execution.
     """
+    _reject_codes_query(request)
+    logger.info('manual trigger: /sync/kline/full')
     service = SyncService(db)
     summary = service.sync_kline_full()
     return summary.__dict__
 
 
 @router.post('/kline/increment')
-def sync_kline_increment(db: Session = Depends(get_db_session)):
+def sync_kline_increment(
+    request: Request,
+    db: Session = Depends(get_db_session),
+):
     """Trigger incremental K-line synchronization manually.
 
     Args:
@@ -58,6 +78,8 @@ def sync_kline_increment(db: Session = Depends(get_db_session)):
     Returns:
         Summary dictionary for incremental sync execution.
     """
+    _reject_codes_query(request)
+    logger.info('manual trigger: /sync/kline/increment')
     service = SyncService(db)
     summary = service.sync_kline_increment()
     return summary.__dict__

@@ -118,10 +118,14 @@ POST /sync/kline/increment
 POST /sync/test/clear  # 测试环境，需 ALLOW_TEST_DATA_RESET=true
 ```
 
+`/sync/kline/full` 与 `/sync/kline/increment` 已禁用 `codes` 参数，仅支持全市场活跃股票同步。
+
 ## 6. 注意事项
 
 - 股票列表同步当前使用 `industry()` 接口（`sqlclient.industry()`），并将行业、流通股数写入 `remark` 字段。
 - `SyncService` 使用线程池并发拉取行情，MySQL 写入在主线程统一执行，避免 SQLAlchemy 会话跨线程问题。
+- K 线同步响应会返回 `processed`、`failed_codes`、`aborted` 字段，便于故障定位与补跑。
+- 当 K 线请求连续失败达到阈值（`max(10, MAX_WORKERS*3)`）时，同步会提前终止以避免持续无效请求。
 - 如果你后续需要支持 `bond/etf/index`，可复用同一套表结构，按 `cate` 字段分层同步。
 
 - 测试脚本：`python -m scripts.test_sync_subset --count 10 --days 20` 可快速验证子集链路。

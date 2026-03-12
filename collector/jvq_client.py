@@ -6,11 +6,13 @@ Wraps jvQuant calls and normalizes provider errors into Python exceptions.
 import json
 import logging
 import os
+import time
 from typing import Any
 
 from app.core.config import get_settings
 
 settings = get_settings()
+logger = logging.getLogger(__name__)
 
 try:
     import jvQuant
@@ -41,6 +43,8 @@ class JVQClient:
         fq: str = '前复权',
         kline_type: str = 'day',
         limit: int = 60,
+        retries: int = 2,
+        retry_delay: float = 0.5,
     ) -> dict[str, Any]:
         """Request K-line data from provider.
 
@@ -50,6 +54,8 @@ class JVQClient:
             fq: Adjustment type.
             kline_type: K-line type.
             limit: Number of rows requested.
+            retries: Retry attempts when provider request fails.
+            retry_delay: Base delay seconds between retries.
 
         Returns:
             Provider response dictionary.
@@ -69,15 +75,55 @@ class JVQClient:
         }
         ```
         """
-        response = self.client.kline(code, cate, fq, kline_type, limit)
-        if response.get('code') != 0:
-            raise RuntimeError(
-                f"jvQuant kline failed: code={response.get('code')}, msg={response.get('message', '')}"
-            )
-        return response
+        attempts = max(1, retries)
+        delay = max(0.0, retry_delay)
+        last_exc: Exception | None = None
 
-    def industry(self) -> dict[str, Any]:
+        for attempt in range(1, attempts + 1):
+            try:
+                response = self.client.kline(code, cate, fq, kline_type, limit)
+                if not isinstance(response, dict):
+                    raise RuntimeError(
+                        f'Unexpected kline response type: {type(response).__name__}, '
+                        f'raw={self._preview_payload(response)}'
+                    )
+
+                resp_code = response.get('code')
+                resp_msg = str(response.get('message', '')).strip()
+                if resp_code != 0:
+                    extra = ''
+                    if resp_code is None and not resp_msg:
+                        extra = f', raw={self._preview_payload(response)}'
+                    raise RuntimeError(
+                        f'jvQuant kline failed: code={resp_code}, msg={resp_msg}{extra}'
+                    )
+                return response
+            except Exception as exc:  # noqa: BLE001
+                last_exc = exc
+                logger.warning(
+                    'jvQuant kline attempt %s/%s failed: code=%s, cate=%s, fq=%s, type=%s, limit=%s, err=%s',
+                    attempt,
+                    attempts,
+                    code,
+                    cate,
+                    fq,
+                    kline_type,
+                    limit,
+                    self._format_exception(exc),
+                )
+                if attempt < attempts and delay > 0:
+                    time.sleep(delay * attempt)
+
+        raise RuntimeError(
+            f'jvQuant kline failed after {attempts} attempts for code={code}: {self._format_exception(last_exc)}'
+        ) from last_exc
+
+    def industry(self, retries: int = 3, retry_delay: float = 1.0) -> dict[str, Any]:
         """Request stock universe and industry snapshot from provider.
+
+        Args:
+            retries: Retry attempts when provider request fails.
+            retry_delay: Base delay seconds between retries.
 
         Returns:
             Provider response dictionary whose ``data`` contains ``fields`` and ``list``.
@@ -95,17 +141,63 @@ class JVQClient:
                     ]
                 }
         }
-        ```  
+        ```
         """
         if not hasattr(self.client, 'industry'):
             raise RuntimeError('Current jvQuant client has no industry method.')
 
-        response = self.client.industry()
-        if response.get('code') != 0:
-            raise RuntimeError(
-                f"jvQuant industry failed: code={response.get('code')}, msg={response.get('message', '')}"
-            )
-        return response
+        attempts = max(1, retries)
+        delay = max(0.0, retry_delay)
+        last_exc: Exception | None = None
+
+        for attempt in range(1, attempts + 1):
+            try:
+                response = self.client.industry()
+                if not isinstance(response, dict):
+                    raise RuntimeError(f'Unexpected industry response type: {type(response).__name__}')
+
+                if response.get('code') != 0:
+                    raise RuntimeError(
+                        f"jvQuant industry failed: code={response.get('code')}, msg={response.get('message', '')}"
+                    )
+                return response
+            except Exception as exc:  # noqa: BLE001
+                last_exc = exc
+                logger.warning(
+                    'jvQuant industry attempt %s/%s failed: %s',
+                    attempt,
+                    attempts,
+                    self._format_exception(exc),
+                )
+                if attempt < attempts and delay > 0:
+                    time.sleep(delay * attempt)
+
+        raise RuntimeError(
+            f'jvQuant industry failed after {attempts} attempts: {self._format_exception(last_exc)}'
+        ) from last_exc
+
+    @staticmethod
+    def _format_exception(exc: Exception | None) -> str:
+        """Format provider exception to human-readable message."""
+        if exc is None:
+            return 'unknown error'
+
+        message = str(exc).strip() or exc.__class__.__name__
+        if 'Expecting value: line 1 column 1 (char 0)' in message:
+            return f'{message} (provider may have returned empty/non-JSON payload)'
+        return message
+
+    @staticmethod
+    def _preview_payload(payload: Any, max_len: int = 240) -> str:
+        """Render a compact payload preview for diagnostics."""
+        try:
+            text = json.dumps(payload, ensure_ascii=False)
+        except Exception:  # noqa: BLE001
+            text = repr(payload)
+
+        if len(text) > max_len:
+            return text[:max_len] + '...'
+        return text
 
 
 def _main() -> None:
