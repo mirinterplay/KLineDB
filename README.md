@@ -93,7 +93,25 @@ python main.py
 python -m scheduler.scheduler
 ```
 
-## 5. API 示例
+## 5. 调度时间配置说明
+
+调度时间统一通过环境变量配置，调度器本身不硬编码具体时间。
+
+- 配置来源优先级：`.env` > `app/core/config.py` 默认值
+- 时区变量：`TIMEZONE`（默认 `Asia/Shanghai`）
+- 三个 cron 变量：
+  - `CRON_STOCK_LIST_SYNC`：股票列表同步
+  - `CRON_FULL_SYNC`：全量 K 线同步
+  - `CRON_INCREMENT_SYNC`：增量 K 线同步
+
+cron 格式为 5 段：`分 时 日 月 周`（例如 `0 21 * * 1-5`）。
+
+默认值（工作日）：
+- `CRON_STOCK_LIST_SYNC=0 20 * * 1-5`
+- `CRON_FULL_SYNC=0 21 * * 1-5`
+- `CRON_INCREMENT_SYNC=30 21 * * 1-5`
+
+## 6. API 示例
 
 1. 健康检查
 ```http
@@ -120,7 +138,7 @@ POST /sync/test/clear  # 测试环境，需 ALLOW_TEST_DATA_RESET=true
 
 `/sync/kline/full` 与 `/sync/kline/increment` 已禁用 `codes` 参数，仅支持全市场活跃股票同步。
 
-## 6. 注意事项
+## 7. 注意事项
 
 - 股票列表同步当前使用 `industry()` 接口（`sqlclient.industry()`），并将行业、流通股数写入 `remark` 字段。
 - `SyncService` 使用线程池并发拉取行情，MySQL 写入在主线程统一执行，避免 SQLAlchemy 会话跨线程问题。
@@ -131,3 +149,25 @@ POST /sync/test/clear  # 测试环境，需 ALLOW_TEST_DATA_RESET=true
 - 测试脚本：`python -m scripts.test_sync_subset --count 10 --days 20` 可快速验证子集链路。
 
 - 查询股票列表接口会返回每只股票的 `kline_count`。
+
+## 8. 历史归档 JSON 导入（离线补数）
+
+当你有本地历史档案（如 `data/<year>/<code>.json`）时，可直接导入到 `stock_kline_day`：
+
+```bash
+python -m scripts.import_archive_kline \
+  --data-root ./data \
+  --years 2019,2020,2021,2022,2023 \
+  --start-index 1513
+```
+
+说明：
+- 解析方式借鉴你给的逻辑：按日聚合分时数据得到 `open/high/low/close/volume`。
+- 入库使用 upsert（重复执行安全），唯一键冲突会更新已有记录。
+- 其余字段（`amount/amplitude/pct_change/change/turnover_rate`）按 `0` 回填。
+
+常用参数：
+- `--codes-file codes.txt`：按文件指定股票代码（一行一个）
+- `--dry-run`：只解析不写库
+- `--batch-size 2000`：批量写入大小
+- `--fq 前复权`：设置导入记录的 `fq`
