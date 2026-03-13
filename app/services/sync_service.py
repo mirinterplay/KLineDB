@@ -10,6 +10,7 @@ from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 import logging
 from dataclasses import dataclass
 from datetime import date
+from typing import Any, Callable
 from uuid import uuid4
 
 from sqlalchemy import text
@@ -23,6 +24,8 @@ from collector.kline_collector import KlineCollector
 
 settings = get_settings()
 logger = logging.getLogger(__name__)
+
+ProgressCallback = Callable[[dict[str, Any]], None]
 
 
 @dataclass
@@ -63,11 +66,16 @@ class SyncService:
         self.kline_repo = KlineRepository(db)
         self.log_repo = SyncLogRepository(db)
 
-    def sync_kline_full(self, task_name: str = 'sync_kline_full') -> SyncSummary:
+    def sync_kline_full(
+        self,
+        task_name: str = 'sync_kline_full',
+        progress_callback: ProgressCallback | None = None,
+    ) -> SyncSummary:
         """Run full historical K-line synchronization.
 
         Args:
             task_name: Task name used in log records.
+            progress_callback: Optional callback for incremental progress updates.
 
         Returns:
             Aggregate synchronization summary.
@@ -78,13 +86,19 @@ class SyncService:
             task_name=task_name,
             codes=codes,
             limit=settings.full_sync_limit,
+            progress_callback=progress_callback,
         )
 
-    def sync_kline_increment(self, task_name: str = 'sync_kline_increment') -> SyncSummary:
+    def sync_kline_increment(
+        self,
+        task_name: str = 'sync_kline_increment',
+        progress_callback: ProgressCallback | None = None,
+    ) -> SyncSummary:
         """Run incremental K-line synchronization.
 
         Args:
             task_name: Task name used in log records.
+            progress_callback: Optional callback for incremental progress updates.
 
         Returns:
             Aggregate synchronization summary.
@@ -96,6 +110,7 @@ class SyncService:
             codes=codes,
             limit=settings.increment_limit,
             incremental=True,
+            progress_callback=progress_callback,
         )
 
     def clear_test_data(
@@ -148,6 +163,7 @@ class SyncService:
         codes: list[str],
         limit: int,
         incremental: bool = False,
+        progress_callback: ProgressCallback | None = None,
     ) -> SyncSummary:
         """Synchronize K-line data for a list of stock codes.
 
@@ -156,11 +172,31 @@ class SyncService:
             codes: Stock codes to synchronize.
             limit: Request window passed to data provider.
             incremental: Whether to filter rows newer than local max date.
+            progress_callback: Optional callback for incremental progress updates.
 
         Returns:
             Aggregate synchronization summary.
         """
         if not codes:
+            if progress_callback is not None:
+                try:
+                    progress_callback(
+                        {
+                            'task_name': task_name,
+                            'run_id': '',
+                            'total': 0,
+                            'processed': 0,
+                            'success': 0,
+                            'failed': 0,
+                            'records': 0,
+                            'code': None,
+                            'error': None,
+                            'aborted': False,
+                            'done': True,
+                        }
+                    )
+                except Exception:  # noqa: BLE001
+                    logger.exception('progress callback failed: task=%s', task_name)
             return SyncSummary(
                 total=0,
                 processed=0,
@@ -181,6 +217,30 @@ class SyncService:
         failure_streak_limit = max(10, settings.max_workers * 3)
         aborted = False
         latest_map: dict[str, date | None] = {}
+
+        def emit_progress(code: str | None, error: str | None, done: bool = False) -> None:
+            if progress_callback is None:
+                return
+            try:
+                progress_callback(
+                    {
+                        'task_name': task_name,
+                        'run_id': run_id,
+                        'total': total,
+                        'processed': success + failed,
+                        'success': success,
+                        'failed': failed,
+                        'records': records,
+                        'code': code,
+                        'error': error,
+                        'aborted': aborted,
+                        'done': done,
+                    }
+                )
+            except Exception:  # noqa: BLE001
+                logger.exception('progress callback failed: task=%s run_id=%s', task_name, run_id)
+
+        emit_progress(code=None, error=None, done=False)
 
         if incremental:
             for code in codes:
@@ -269,6 +329,7 @@ class SyncService:
                         self.log_repo.finish(log, status='success', records=written)
 
                     self.db.commit()
+                    emit_progress(code=code, error=err)
 
                     if not aborted:
                         submit_next()
@@ -285,6 +346,7 @@ class SyncService:
             aborted,
             failed_codes,
         )
+        emit_progress(code=None, error=None, done=True)
         return SyncSummary(
             total=total,
             processed=processed,
@@ -299,12 +361,14 @@ class SyncService:
         self,
         stocks: list[dict],
         task_name: str = 'sync_stock_list',
+        progress_callback: ProgressCallback | None = None,
     ) -> dict:
         """Synchronize stock master list and mark delisted stocks.
 
         Args:
             stocks: Raw stock list payload from provider.
             task_name: Task name used in log records.
+            progress_callback: Optional callback for incremental progress updates.
 
         Returns:
             Dictionary with inserted, updated, and delisted counts.
@@ -313,10 +377,36 @@ class SyncService:
         seen_codes: set[str] = set()
         inserted = 0
         updated = 0
+        invalid = 0
+        total = len(stocks)
 
-        for item in stocks:
+        def emit_progress(processed: int, code: str | None, done: bool = False) -> None:
+            if progress_callback is None:
+                return
+            try:
+                progress_callback(
+                    {
+                        'task_name': task_name,
+                        'run_id': run_id,
+                        'total': total,
+                        'processed': processed,
+                        'inserted': inserted,
+                        'updated': updated,
+                        'invalid': invalid,
+                        'code': code,
+                        'done': done,
+                    }
+                )
+            except Exception:  # noqa: BLE001
+                logger.exception('progress callback failed: task=%s run_id=%s', task_name, run_id)
+
+        emit_progress(processed=0, code=None, done=False)
+
+        for index, item in enumerate(stocks, start=1):
             code = str(item.get('code', '')).strip()
             if not code:
+                invalid += 1
+                emit_progress(processed=index, code=None)
                 continue
 
             seen_codes.add(code)
@@ -336,6 +426,8 @@ class SyncService:
             else:
                 updated += 1
 
+            emit_progress(processed=index, code=code)
+
         delisted = self.stock_repo.mark_delisted_codes(seen_codes)
         log = self.log_repo.create(task_name=task_name, run_id=run_id, status='running')
         self.log_repo.finish(
@@ -345,6 +437,26 @@ class SyncService:
             msg=f'inserted={inserted},updated={updated},delisted={delisted}',
         )
         self.db.commit()
+
+        if progress_callback is not None:
+            try:
+                progress_callback(
+                    {
+                        'task_name': task_name,
+                        'run_id': run_id,
+                        'total': total,
+                        'processed': total,
+                        'inserted': inserted,
+                        'updated': updated,
+                        'invalid': invalid,
+                        'delisted': delisted,
+                        'code': None,
+                        'done': True,
+                    }
+                )
+            except Exception:  # noqa: BLE001
+                logger.exception('progress callback failed: task=%s run_id=%s', task_name, run_id)
+
         return {
             'inserted': inserted,
             'updated': updated,

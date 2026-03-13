@@ -64,6 +64,9 @@ class Settings(BaseSettings):
     jvq_token: str = Field(default='', alias='JVQ_TOKEN')
     jvq_log_level: str = Field(default='INFO', alias='JVQ_LOG_LEVEL')
 
+    # 定时任务配置：5 段 cron（分 时 日 月 周）。
+    # 优先读取 .env 中同名环境变量，未配置时使用这里的默认值。
+    # 下面默认值对应中国时区交易日（周一到周五）晚间执行。
     cron_full_sync: str = Field(default='0 21 * * 1-5', alias='CRON_FULL_SYNC')
     cron_increment_sync: str = Field(default='30 21 * * 1-5', alias='CRON_INCREMENT_SYNC')
     cron_stock_list_sync: str = Field(default='0 20 * * 1-5', alias='CRON_STOCK_LIST_SYNC')
