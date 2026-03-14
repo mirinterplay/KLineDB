@@ -32,7 +32,7 @@ def list_stocks(
     rows = service.list_stocks(status=status, limit=limit, offset=offset)
     items = [
         StockItem(
-            code=stock.code,
+            symbol=stock.symbol,
             name=stock.name,
             cate=stock.cate,
             exchange=stock.exchange,

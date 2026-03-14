@@ -19,7 +19,7 @@ class KlineService:
 
     def get_kline(
         self,
-        code: str,
+        symbol: str,
         start: date | None,
         end: date | None,
         fq: str = '前复权',
@@ -29,7 +29,7 @@ class KlineService:
         """Query K-line records for a stock.
 
         Args:
-            code: Stock code.
+            symbol: Stock symbol.
             start: Inclusive start date.
             end: Inclusive end date.
             fq: Adjustment type.
@@ -39,9 +39,9 @@ class KlineService:
         Returns:
             A tuple of (rows, total_count).
         """
-        total = self.repo.count_kline(code=code, start=start, end=end, fq=fq)
+        total = self.repo.count_kline(symbol=symbol, start=start, end=end, fq=fq)
         rows = self.repo.query_kline(
-            code=code,
+            symbol=symbol,
             start=start,
             end=end,
             fq=fq,

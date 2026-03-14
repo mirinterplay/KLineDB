@@ -25,7 +25,7 @@ class SyncLogRepository:
         task_name: str,
         run_id: str,
         status: str,
-        code: str | None = None,
+        symbol: str | None = None,
         msg: str | None = None,
         records: int = 0,
     ) -> DataSyncLog:
@@ -35,7 +35,7 @@ class SyncLogRepository:
             task_name: Task name.
             run_id: Logical execution batch ID.
             status: Initial log status.
-            code: Optional stock code for per-item log.
+            symbol: Optional stock symbol for per-item log.
             msg: Optional message.
             records: Initial records count.
 
@@ -45,7 +45,7 @@ class SyncLogRepository:
         log = DataSyncLog(
             task_name=task_name,
             run_id=run_id,
-            code=code,
+            symbol=symbol,
             status=status,
             msg=msg,
             records=records,

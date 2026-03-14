@@ -35,17 +35,17 @@ class StockService:
         """
         kline_cnt_subq = (
             select(
-                StockKlineDay.code.label('code'),
+                StockKlineDay.symbol.label('symbol'),
                 func.count(StockKlineDay.id).label('kline_count'),
             )
-            .group_by(StockKlineDay.code)
+            .group_by(StockKlineDay.symbol)
             .subquery()
         )
 
         stmt: Select = (
             select(StockBasic, func.coalesce(kline_cnt_subq.c.kline_count, 0))
-            .outerjoin(kline_cnt_subq, StockBasic.code == kline_cnt_subq.c.code)
-            .order_by(StockBasic.code.asc())
+            .outerjoin(kline_cnt_subq, StockBasic.symbol == kline_cnt_subq.c.symbol)
+            .order_by(StockBasic.symbol.asc())
             .offset(offset)
             .limit(limit)
         )

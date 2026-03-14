@@ -33,12 +33,12 @@ class SyncSummary:
     """Synchronization result summary.
 
     Attributes:
-        total: Total number of planned stock codes.
-        processed: Number of processed stock codes.
+        total: Total number of planned stock symbols.
+        processed: Number of processed stock symbols.
         success: Number of successful stock tasks.
         failed: Number of failed stock tasks.
         records: Total affected K-line rows.
-        failed_codes: Failed stock codes.
+        failed_symbols: Failed stock symbols.
         aborted: Whether synchronization stopped early due to repeated failures.
     """
 
@@ -47,7 +47,7 @@ class SyncSummary:
     success: int
     failed: int
     records: int
-    failed_codes: list[str]
+    failed_symbols: list[str]
     aborted: bool
 
 
@@ -80,11 +80,11 @@ class SyncService:
         Returns:
             Aggregate synchronization summary.
         """
-        codes = self.stock_repo.list_active_codes()
-        logger.info('sync_kline_full start: active_codes=%s', len(codes))
-        return self._sync_codes(
+        symbols = self.stock_repo.list_active_symbols()
+        logger.info('sync_kline_full start: active_symbols=%s', len(symbols))
+        return self._sync_symbols(
             task_name=task_name,
-            codes=codes,
+            symbols=symbols,
             limit=settings.full_sync_limit,
             progress_callback=progress_callback,
         )
@@ -103,11 +103,11 @@ class SyncService:
         Returns:
             Aggregate synchronization summary.
         """
-        codes = self.stock_repo.list_active_codes()
-        logger.info('sync_kline_increment start: active_codes=%s', len(codes))
-        return self._sync_codes(
+        symbols = self.stock_repo.list_active_symbols()
+        logger.info('sync_kline_increment start: active_symbols=%s', len(symbols))
+        return self._sync_symbols(
             task_name=task_name,
-            codes=codes,
+            symbols=symbols,
             limit=settings.increment_limit,
             incremental=True,
             progress_callback=progress_callback,
@@ -157,19 +157,19 @@ class SyncService:
         self.db.commit()
         return deleted
 
-    def _sync_codes(
+    def _sync_symbols(
         self,
         task_name: str,
-        codes: list[str],
+        symbols: list[str],
         limit: int,
         incremental: bool = False,
         progress_callback: ProgressCallback | None = None,
     ) -> SyncSummary:
-        """Synchronize K-line data for a list of stock codes.
+        """Synchronize K-line data for a list of stock symbols.
 
         Args:
             task_name: Task name used in log records.
-            codes: Stock codes to synchronize.
+            symbols: Stock symbols to synchronize.
             limit: Request window passed to data provider.
             incremental: Whether to filter rows newer than local max date.
             progress_callback: Optional callback for incremental progress updates.
@@ -177,7 +177,7 @@ class SyncService:
         Returns:
             Aggregate synchronization summary.
         """
-        if not codes:
+        if not symbols:
             if progress_callback is not None:
                 try:
                     progress_callback(
@@ -189,7 +189,7 @@ class SyncService:
                             'success': 0,
                             'failed': 0,
                             'records': 0,
-                            'code': None,
+                            'symbol': None,
                             'error': None,
                             'aborted': False,
                             'done': True,
@@ -203,22 +203,22 @@ class SyncService:
                 success=0,
                 failed=0,
                 records=0,
-                failed_codes=[],
+                failed_symbols=[],
                 aborted=False,
             )
 
         run_id = uuid4().hex
-        total = len(codes)
+        total = len(symbols)
         success = 0
         failed = 0
         records = 0
-        failed_codes: list[str] = []
+        failed_symbols: list[str] = []
         failure_streak = 0
         failure_streak_limit = max(10, settings.max_workers * 3)
         aborted = False
         latest_map: dict[str, date | None] = {}
 
-        def emit_progress(code: str | None, error: str | None, done: bool = False) -> None:
+        def emit_progress(symbol: str | None, error: str | None, done: bool = False) -> None:
             if progress_callback is None:
                 return
             try:
@@ -231,7 +231,7 @@ class SyncService:
                         'success': success,
                         'failed': failed,
                         'records': records,
-                        'code': code,
+                        'symbol': symbol,
                         'error': error,
                         'aborted': aborted,
                         'done': done,
@@ -240,120 +240,119 @@ class SyncService:
             except Exception:  # noqa: BLE001
                 logger.exception('progress callback failed: task=%s run_id=%s', task_name, run_id)
 
-        emit_progress(code=None, error=None, done=False)
+        emit_progress(symbol=None, error=None, done=False)
 
         if incremental:
-            for code in codes:
-                latest_map[code] = self.kline_repo.get_latest_trade_date(code, fq=settings.default_fq)
+            for symbol in symbols:
+                latest_map[symbol] = self.kline_repo.get_latest_trade_date(symbol, fq=settings.default_fq)
 
-        def do_one(code: str) -> tuple[str, list[dict], str | None]:
-            """Fetch and filter rows for one stock code.
+        def do_one(symbol: str) -> tuple[str, list[dict], str | None]:
+            """Fetch and filter rows for one stock symbol.
 
             Args:
-                code: Stock code.
+                symbol: Stock symbol.
 
             Returns:
-                Tuple of stock code, candidate row list, and optional error text.
+                Tuple of stock symbol, candidate row list, and optional error text.
             """
             try:
                 rows = self.collector.fetch_kline_rows(
-                    code=code,
+                    symbol=symbol,
                     cate='stock',
                     fq=settings.default_fq,
                     kline_type=settings.default_type,
                     limit=limit,
                 )
-
-                latest = latest_map.get(code)
-                if latest:
-                    rows = [row for row in rows if row['trade_date'] > latest]
-
-                return code, rows, None
+                if incremental:
+                    latest = latest_map.get(symbol)
+                    if latest is not None:
+                        rows = [r for r in rows if r.get('trade_date') and r['trade_date'] > latest]
+                return symbol, rows, None
             except Exception as exc:  # noqa: BLE001
-                return code, [], str(exc)
+                return symbol, [], str(exc)
 
-        with ThreadPoolExecutor(max_workers=settings.max_workers) as pool:
-            code_iter = iter(codes)
-            futures: dict = {}
+        max_workers = max(1, min(settings.max_workers, total))
 
-            def submit_next() -> bool:
-                if aborted:
-                    return False
+        with ThreadPoolExecutor(max_workers=max_workers) as executor:
+            it = iter(symbols)
+            futures = {}
+
+            for _ in range(max_workers):
                 try:
-                    next_code = next(code_iter)
+                    symbol = next(it)
                 except StopIteration:
-                    return False
-                futures[pool.submit(do_one, next_code)] = next_code
-                return True
-
-            while len(futures) < max(1, settings.max_workers) and submit_next():
-                pass
+                    break
+                future = executor.submit(do_one, symbol)
+                futures[future] = symbol
 
             while futures:
-                done, _ = wait(set(futures.keys()), return_when=FIRST_COMPLETED)
-                for future in done:
-                    code, rows, err = future.result()
-                    futures.pop(future, None)
+                done_set, _ = wait(set(futures.keys()), return_when=FIRST_COMPLETED)
+
+                for future in done_set:
+                    symbol = futures.pop(future)
+
+                    try:
+                        result_symbol, rows, err = future.result()
+                    except Exception as exc:  # noqa: BLE001
+                        result_symbol = symbol
+                        rows = []
+                        err = str(exc)
 
                     if err:
                         failed += 1
-                        failed_codes.append(code)
+                        failed_symbols.append(result_symbol)
                         failure_streak += 1
                         log = self.log_repo.create(
                             task_name=task_name,
                             run_id=run_id,
-                            code=code,
-                            status='running',
+                            symbol=result_symbol,
+                            status='failed',
+                            msg=err,
+                            records=0,
                         )
                         self.log_repo.finish(log, status='failed', msg=err, records=0)
-
-                        if failure_streak >= failure_streak_limit and not aborted:
-                            aborted = True
-                            logger.error(
-                                'sync task aborted by failure streak: task=%s streak=%s limit=%s',
-                                task_name,
-                                failure_streak,
-                                failure_streak_limit,
-                            )
+                        self.db.commit()
                     else:
-                        failure_streak = 0
-                        written = self.kline_repo.upsert_batch(rows)
+                        affected = self.kline_repo.upsert_batch(rows)
                         success += 1
-                        records += written
+                        records += affected
+                        failure_streak = 0
                         log = self.log_repo.create(
                             task_name=task_name,
                             run_id=run_id,
-                            code=code,
-                            status='running',
+                            symbol=result_symbol,
+                            status='success',
+                            msg=None,
+                            records=affected,
                         )
-                        self.log_repo.finish(log, status='success', records=written)
+                        self.log_repo.finish(log, status='success', msg=None, records=affected)
+                        self.db.commit()
 
-                    self.db.commit()
-                    emit_progress(code=code, error=err)
+                    emit_progress(symbol=result_symbol, error=err)
 
-                    if not aborted:
-                        submit_next()
+                    if failure_streak >= failure_streak_limit:
+                        aborted = True
+                        futures.clear()
+                        break
 
-        processed = success + failed
-        logger.info(
-            'sync task finished: task=%s total=%s processed=%s success=%s failed=%s records=%s aborted=%s failed_codes=%s',
-            task_name,
-            total,
-            processed,
-            success,
-            failed,
-            records,
-            aborted,
-            failed_codes,
-        )
-        emit_progress(code=None, error=None, done=True)
+                    try:
+                        next_symbol = next(it)
+                        next_future = executor.submit(do_one, next_symbol)
+                        futures[next_future] = next_symbol
+                    except StopIteration:
+                        pass
+
+                if aborted:
+                    break
+
+        emit_progress(symbol=None, error=None, done=True)
         return SyncSummary(
             total=total,
-            processed=processed,
+            processed=success + failed,
             success=success,
             failed=failed,
             records=records,
-            failed_codes=failed_codes,
+            failed_symbols=failed_symbols,
             aborted=aborted,
         )
 
@@ -363,24 +362,25 @@ class SyncService:
         task_name: str = 'sync_stock_list',
         progress_callback: ProgressCallback | None = None,
     ) -> dict:
-        """Synchronize stock master list and mark delisted stocks.
+        """Synchronize stock basic list and mark delisted symbols.
 
         Args:
-            stocks: Raw stock list payload from provider.
+            stocks: Provider stock metadata list.
             task_name: Task name used in log records.
             progress_callback: Optional callback for incremental progress updates.
 
         Returns:
-            Dictionary with inserted, updated, and delisted counts.
+            Summary dict with inserted/updated/invalid/delisted counts.
         """
         run_id = uuid4().hex
-        seen_codes: set[str] = set()
         inserted = 0
         updated = 0
         invalid = 0
+        seen_symbols: set[str] = set()
+
         total = len(stocks)
 
-        def emit_progress(processed: int, code: str | None, done: bool = False) -> None:
+        def emit_progress(processed: int, symbol: str | None, done: bool = False) -> None:
             if progress_callback is None:
                 return
             try:
@@ -393,49 +393,71 @@ class SyncService:
                         'inserted': inserted,
                         'updated': updated,
                         'invalid': invalid,
-                        'code': code,
+                        'delisted': 0,
+                        'symbol': symbol,
                         'done': done,
                     }
                 )
             except Exception:  # noqa: BLE001
                 logger.exception('progress callback failed: task=%s run_id=%s', task_name, run_id)
 
-        emit_progress(processed=0, code=None, done=False)
+        emit_progress(processed=0, symbol=None, done=False)
 
         for index, item in enumerate(stocks, start=1):
-            code = str(item.get('code', '')).strip()
-            if not code:
+            symbol = str(item.get('symbol') or item.get('code', '')).strip()
+            if not symbol:
                 invalid += 1
-                emit_progress(processed=index, code=None)
+                emit_progress(processed=index, symbol=None)
                 continue
 
-            seen_codes.add(code)
-            existed = self.stock_repo.get_by_code(code)
+            seen_symbols.add(symbol)
+            existed = self.stock_repo.get_by_symbol(symbol)
             self.stock_repo.upsert(
-                code=code,
+                symbol=symbol,
                 name=str(item.get('name', '')).strip(),
                 cate=str(item.get('cate', 'stock')).strip() or 'stock',
                 exchange=item.get('exchange'),
-                list_date=_parse_date(item.get('list_date')),
-                delist_date=_parse_date(item.get('delist_date')),
+                list_date=item.get('list_date'),
+                delist_date=item.get('delist_date'),
                 status=1,
                 remark=item.get('remark'),
             )
+
             if existed is None:
                 inserted += 1
             else:
                 updated += 1
 
-            emit_progress(processed=index, code=code)
+            emit_progress(processed=index, symbol=symbol)
 
-        delisted = self.stock_repo.mark_delisted_codes(seen_codes)
-        log = self.log_repo.create(task_name=task_name, run_id=run_id, status='running')
+        delisted = self.stock_repo.mark_delisted_symbols(seen_symbols)
+
+        summary = {
+            'inserted': inserted,
+            'updated': updated,
+            'invalid': invalid,
+            'delisted': delisted,
+            'total': total,
+        }
+
+        log = self.log_repo.create(
+            task_name=task_name,
+            run_id=run_id,
+            status='success',
+            symbol=None,
+            msg=None,
+            records=inserted + updated,
+        )
         self.log_repo.finish(
             log,
             status='success',
-            records=inserted + updated + delisted,
-            msg=f'inserted={inserted},updated={updated},delisted={delisted}',
+            msg=(
+                f'inserted={inserted}, updated={updated}, '
+                f'invalid={invalid}, delisted={delisted}'
+            ),
+            records=inserted + updated,
         )
+
         self.db.commit()
 
         if progress_callback is not None:
@@ -450,32 +472,11 @@ class SyncService:
                         'updated': updated,
                         'invalid': invalid,
                         'delisted': delisted,
-                        'code': None,
+                        'symbol': None,
                         'done': True,
                     }
                 )
             except Exception:  # noqa: BLE001
                 logger.exception('progress callback failed: task=%s run_id=%s', task_name, run_id)
 
-        return {
-            'inserted': inserted,
-            'updated': updated,
-            'delisted': delisted,
-        }
-
-
-def _parse_date(value: str | None) -> date | None:
-    """Parse an ISO date string.
-
-    Args:
-        value: Date string in ``YYYY-MM-DD`` format.
-
-    Returns:
-        Parsed ``date`` value, or ``None`` if input is empty/invalid.
-    """
-    if not value:
-        return None
-    try:
-        return date.fromisoformat(value)
-    except ValueError:
-        return None
+        return summary

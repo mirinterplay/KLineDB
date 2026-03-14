@@ -14,12 +14,12 @@ settings = get_settings()
 logger = logging.getLogger(__name__)
 
 
-def _reject_codes_query(request: Request) -> None:
-    """Reject deprecated codes query parameter for sync endpoints."""
-    if request.query_params.get('codes') is not None:
+def _reject_symbols_query(request: Request) -> None:
+    """Reject deprecated symbols query parameter for sync endpoints."""
+    if request.query_params.get('symbols') is not None or request.query_params.get('codes') is not None:
         raise HTTPException(
             status_code=400,
-            detail='`codes` query parameter is disabled. Use full-market sync endpoints without codes.',
+            detail='`symbols/codes` query parameter is disabled. Use full-market sync endpoints without symbols.',
         )
 
 
@@ -58,7 +58,7 @@ def sync_kline_full(
     Returns:
         Summary dictionary for full sync execution.
     """
-    _reject_codes_query(request)
+    _reject_symbols_query(request)
     logger.info('manual trigger: /sync/kline/full')
     service = SyncService(db)
     summary = service.sync_kline_full()
@@ -78,7 +78,7 @@ def sync_kline_increment(
     Returns:
         Summary dictionary for incremental sync execution.
     """
-    _reject_codes_query(request)
+    _reject_symbols_query(request)
     logger.info('manual trigger: /sync/kline/increment')
     service = SyncService(db)
     summary = service.sync_kline_increment()

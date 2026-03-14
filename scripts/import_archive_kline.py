@@ -1,7 +1,7 @@
 """Import archived yearly JSON snapshots into daily K-line table.
 
 The script borrows the parsing idea from user-provided snippet:
-- Read ``data/<year>/<code>.json``
+- Read ``data/<year>/<symbol>.json``
 - Aggregate intraday rows to daily OHLCV
 - Upsert into ``stock_kline_day``
 """
@@ -23,8 +23,8 @@ from app.repositories.stock_repo import StockRepository
 class ImportStats:
     """Summary for archive import run."""
 
-    total_codes: int
-    processed_codes: int
+    total_symbols: int
+    processed_symbols: int
     years: list[str]
     files_found: int
     files_missing: int
@@ -50,17 +50,17 @@ def parse_args() -> argparse.Namespace:
         help='Comma-separated years, e.g. 2019,2020,2021. Empty means auto-detect from data-root.',
     )
     parser.add_argument(
-        '--codes-file',
+        '--symbols-file', '--codes-file',
         type=Path,
         default=None,
-        help='Optional text file: one stock code per line. If omitted, use stock_basic active codes.',
+        help='Optional text file: one stock symbol per line. If omitted, use stock_basic active symbols.',
     )
-    parser.add_argument('--start-index', type=int, default=0, help='Start index of code list (inclusive)')
-    parser.add_argument('--end-index', type=int, default=-1, help='End index of code list (exclusive), -1 means end')
+    parser.add_argument('--start-index', type=int, default=0, help='Start index of symbol list (inclusive)')
+    parser.add_argument('--end-index', type=int, default=-1, help='End index of symbol list (exclusive), -1 means end')
     parser.add_argument('--batch-size', type=int, default=2000, help='Upsert batch size')
     parser.add_argument('--fq', type=str, default='前复权', help='FQ value for imported rows')
     parser.add_argument('--dry-run', action='store_true', help='Parse only, do not write DB')
-    parser.add_argument('--progress-step', type=int, default=20, help='Log every N codes')
+    parser.add_argument('--progress-step', type=int, default=20, help='Log every N symbols')
     return parser.parse_args()
 
 
@@ -86,7 +86,7 @@ def parse_trade_date(raw: object) -> date | None:
     return None
 
 
-def parse_one_day(payload: object, default_code: str, fq: str) -> dict | None:
+def parse_one_day(payload: object, default_symbol: str, fq: str) -> dict | None:
     """Convert one day payload into one daily K-line row."""
     if not isinstance(payload, list) or len(payload) < 2:
         return None
@@ -95,7 +95,7 @@ def parse_one_day(payload: object, default_code: str, fq: str) -> dict | None:
     if not isinstance(head, (list, tuple)) or len(head) < 2:
         return None
 
-    code = str(head[0]).strip() or default_code
+    symbol = str(head[0]).strip() or default_symbol
     trade_date = parse_trade_date(head[1])
     if trade_date is None:
         return None
@@ -124,7 +124,7 @@ def parse_one_day(payload: object, default_code: str, fq: str) -> dict | None:
 
     # 档案数据只给到分时价格/量，这里其余字段按 0 回填。
     return {
-        'code': code,
+        'symbol': symbol,
         'trade_date': trade_date,
         'fq': fq,
         'open': open_,
@@ -154,16 +154,16 @@ def detect_years(data_root: Path, years_arg: str) -> list[str]:
     return sorted(years)
 
 
-def load_codes(db, data_root: Path, years: list[str], codes_file: Path | None) -> list[str]:
-    """Load codes from file, stock_basic, or archive files as fallback."""
-    if codes_file is not None:
-        return [line.strip() for line in codes_file.read_text(encoding='utf-8').splitlines() if line.strip()]
+def load_symbols(db, data_root: Path, years: list[str], symbols_file: Path | None) -> list[str]:
+    """Load symbols from file, stock_basic, or archive files as fallback."""
+    if symbols_file is not None:
+        return [line.strip() for line in symbols_file.read_text(encoding='utf-8').splitlines() if line.strip()]
 
-    codes = StockRepository(db).list_active_codes()
-    if codes:
-        return codes
+    symbols = StockRepository(db).list_active_symbols()
+    if symbols:
+        return symbols
 
-    # Fallback: discover codes from archive file names.
+    # Fallback: discover symbols from archive file names.
     discovered: set[str] = set()
     for year in years:
         year_dir = data_root / year
@@ -176,25 +176,25 @@ def load_codes(db, data_root: Path, years: list[str], codes_file: Path | None) -
 
 
 def import_archives(args: argparse.Namespace) -> ImportStats:
-    """Import archive files by code/year."""
+    """Import archive files by symbol/year."""
     db = SessionLocal()
     try:
         years = detect_years(args.data_root, args.years)
         if not years:
             raise RuntimeError(f'No year directories found under: {args.data_root}')
 
-        codes = load_codes(db, args.data_root, years, args.codes_file)
-        if not codes:
-            raise RuntimeError('No stock codes found from codes-file/stock_basic/archive files.')
+        symbols = load_symbols(db, args.data_root, years, args.symbols_file)
+        if not symbols:
+            raise RuntimeError('No stock symbols found from symbols-file/stock_basic/archive files.')
 
         start = max(0, args.start_index)
-        end = len(codes) if args.end_index < 0 else min(len(codes), args.end_index)
-        target_codes = codes[start:end]
+        end = len(symbols) if args.end_index < 0 else min(len(symbols), args.end_index)
+        target_symbols = symbols[start:end]
 
         repo = KlineRepository(db)
         stats = ImportStats(
-            total_codes=len(target_codes),
-            processed_codes=0,
+            total_symbols=len(target_symbols),
+            processed_symbols=0,
             years=years,
             files_found=0,
             files_missing=0,
@@ -204,14 +204,14 @@ def import_archives(args: argparse.Namespace) -> ImportStats:
             errors=0,
         )
 
-        if not target_codes:
+        if not target_symbols:
             return stats
 
-        for idx, code in enumerate(target_codes, start=1):
+        for idx, symbol in enumerate(target_symbols, start=1):
             pending_rows: list[dict] = []
 
             for year in years:
-                file_path = args.data_root / year / f'{code}.json'
+                file_path = args.data_root / year / f'{symbol}.json'
                 if not file_path.exists():
                     stats.files_missing += 1
                     continue
@@ -223,17 +223,17 @@ def import_archives(args: argparse.Namespace) -> ImportStats:
                         payload = json.load(f)
                 except Exception as exc:  # noqa: BLE001
                     stats.errors += 1
-                    print(f'[WARN] read failed: code={code} year={year} file={file_path} err={exc}')
+                    print(f'[WARN] read failed: symbol={symbol} year={year} file={file_path} err={exc}')
                     continue
 
                 if not isinstance(payload, dict):
                     stats.errors += 1
-                    print(f'[WARN] invalid json root: code={code} year={year} file={file_path}')
+                    print(f'[WARN] invalid json root: symbol={symbol} year={year} file={file_path}')
                     continue
 
                 for day_payload in payload.values():
                     stats.read_days += 1
-                    row = parse_one_day(day_payload, default_code=code, fq=args.fq)
+                    row = parse_one_day(day_payload, default_symbol=symbol, fq=args.fq)
                     if row is None:
                         stats.skipped_days += 1
                         continue
@@ -254,11 +254,11 @@ def import_archives(args: argparse.Namespace) -> ImportStats:
                     stats.upsert_rows += repo.upsert_batch(pending_rows)
                     db.commit()
 
-            stats.processed_codes += 1
-            if idx % max(1, args.progress_step) == 0 or idx == len(target_codes):
+            stats.processed_symbols += 1
+            if idx % max(1, args.progress_step) == 0 or idx == len(target_symbols):
                 print(
                     '[INFO] progress '
-                    f'{idx}/{len(target_codes)} '
+                    f'{idx}/{len(target_symbols)} '
                     f'upsert_rows={stats.upsert_rows} '
                     f'read_days={stats.read_days} '
                     f'skipped_days={stats.skipped_days} '

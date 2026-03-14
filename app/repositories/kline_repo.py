@@ -22,18 +22,18 @@ class KlineRepository:
     def __init__(self, db: Session) -> None:
         self.db = db
 
-    def get_latest_trade_date(self, code: str, fq: str = '前复权') -> date | None:
+    def get_latest_trade_date(self, symbol: str, fq: str = '前复权') -> date | None:
         """Get the latest stored trade date for one stock.
 
         Args:
-            code: Stock code.
+            symbol: Stock symbol.
             fq: Adjustment type.
 
         Returns:
             Latest trade date if present, otherwise ``None``.
         """
         stmt = select(func.max(StockKlineDay.trade_date)).where(
-            StockKlineDay.code == code,
+            StockKlineDay.symbol == symbol,
             StockKlineDay.fq == fq,
         )
         return self.db.execute(stmt).scalar_one_or_none()
@@ -70,7 +70,7 @@ class KlineRepository:
 
     def count_kline(
         self,
-        code: str,
+        symbol: str,
         start: date | None,
         end: date | None,
         fq: str,
@@ -78,7 +78,7 @@ class KlineRepository:
         """Count K-line rows for a stock with optional date range.
 
         Args:
-            code: Stock code.
+            symbol: Stock symbol.
             start: Inclusive start date.
             end: Inclusive end date.
             fq: Adjustment type.
@@ -87,7 +87,7 @@ class KlineRepository:
             Total number of matched rows.
         """
         stmt = select(func.count()).select_from(StockKlineDay).where(
-            StockKlineDay.code == code,
+            StockKlineDay.symbol == symbol,
             StockKlineDay.fq == fq,
         )
         if start:
@@ -98,17 +98,17 @@ class KlineRepository:
 
     def query_kline(
         self,
-        code: str,
+        symbol: str,
         start: date | None,
         end: date | None,
         fq: str,
         page: int = 1,
         page_size: int = 200,
     ) -> list[StockKlineDay]:
-        """Query K-line rows by code and date range with pagination.
+        """Query K-line rows by symbol and date range with pagination.
 
         Args:
-            code: Stock code.
+            symbol: Stock symbol.
             start: Inclusive start date.
             end: Inclusive end date.
             fq: Adjustment type.
@@ -119,7 +119,7 @@ class KlineRepository:
             Ordered K-line rows in descending trade date.
         """
         stmt: Select = select(StockKlineDay).where(
-            StockKlineDay.code == code,
+            StockKlineDay.symbol == symbol,
             StockKlineDay.fq == fq,
         )
         if start:
@@ -133,7 +133,7 @@ class KlineRepository:
 
     def query_multi_kline(
         self,
-        codes: list[str],
+        symbols: list[str],
         start: date | None,
         end: date | None,
         fq: str,
@@ -141,19 +141,19 @@ class KlineRepository:
         """Query K-line rows for multiple stocks in one date range.
 
         Args:
-            codes: Stock code list.
+            symbols: Stock symbol list.
             start: Inclusive start date.
             end: Inclusive end date.
             fq: Adjustment type.
 
         Returns:
-            Ordered K-line rows by date then code.
+            Ordered K-line rows by date then symbol.
         """
-        if not codes:
+        if not symbols:
             return []
 
         stmt: Select = select(StockKlineDay).where(
-            StockKlineDay.code.in_(codes),
+            StockKlineDay.symbol.in_(symbols),
             StockKlineDay.fq == fq,
         )
         if start:
@@ -161,33 +161,33 @@ class KlineRepository:
         if end:
             stmt = stmt.where(StockKlineDay.trade_date <= end)
 
-        stmt = stmt.order_by(StockKlineDay.trade_date.asc(), StockKlineDay.code.asc())
+        stmt = stmt.order_by(StockKlineDay.trade_date.asc(), StockKlineDay.symbol.asc())
         return self.db.execute(stmt).scalars().all()
 
     def query_kline_by_date(
         self,
         trade_date: date,
         fq: str,
-        codes: list[str] | None = None,
+        symbols: list[str] | None = None,
     ) -> list[StockKlineDay]:
         """Query cross-sectional K-line rows for one trading day.
 
         Args:
             trade_date: Trading date.
             fq: Adjustment type.
-            codes: Optional stock code filter.
+            symbols: Optional stock symbol filter.
 
         Returns:
-            Matched rows ordered by code.
+            Matched rows ordered by symbol.
         """
         stmt: Select = select(StockKlineDay).where(
             StockKlineDay.trade_date == trade_date,
             StockKlineDay.fq == fq,
         )
-        if codes:
-            stmt = stmt.where(StockKlineDay.code.in_(codes))
+        if symbols:
+            stmt = stmt.where(StockKlineDay.symbol.in_(symbols))
 
-        stmt = stmt.order_by(StockKlineDay.code.asc())
+        stmt = stmt.order_by(StockKlineDay.symbol.asc())
         return self.db.execute(stmt).scalars().all()
 
     def list_trade_days(

@@ -27,7 +27,7 @@ class TestResult:
     """Execution summary for subset synchronization.
 
     Attributes:
-        selected: Number of selected stock codes.
+        selected: Number of selected stock symbols.
         success: Number of successful K-line pulls.
         failed: Number of failed K-line pulls.
         records: Number of upserted K-line rows.
@@ -46,7 +46,7 @@ def parse_args() -> argparse.Namespace:
         Parsed argument namespace.
     """
     parser = argparse.ArgumentParser(description='Test sync for subset of stocks')
-    parser.add_argument('--count', type=int, default=10, help='Number of stock codes to test')
+    parser.add_argument('--count', type=int, default=10, help='Number of stock symbols to test')
     parser.add_argument('--days', type=int, default=20, help='K-line length for each stock')
     parser.add_argument('--clear', action='store_true', help='Clear stock/kline/log tables before test')
     parser.add_argument(
@@ -95,14 +95,14 @@ def run_test(count: int, days: int, clear: bool, isolate: bool) -> TestResult:
         if isolate:
             db.execute(text('UPDATE stock_basic SET status = 0'))
 
-        codes: list[str] = []
+        symbols: list[str] = []
         for item in picked:
-            code = str(item.get('code', '')).strip()
-            if not code:
+            symbol = str(item.get('symbol', '')).strip()
+            if not symbol:
                 continue
-            codes.append(code)
+            symbols.append(symbol)
             stock_repo.upsert(
-                code=code,
+                symbol=symbol,
                 name=str(item.get('name', '')).strip(),
                 cate=str(item.get('cate', 'stock')),
                 exchange=item.get('exchange'),
@@ -116,10 +116,10 @@ def run_test(count: int, days: int, clear: bool, isolate: bool) -> TestResult:
         failed = 0
         records = 0
 
-        for code in codes:
+        for symbol in symbols:
             try:
                 rows = kline_collector.fetch_kline_rows(
-                    code=code,
+                    symbol=symbol,
                     cate='stock',
                     fq=settings.default_fq,
                     kline_type='day',
@@ -131,16 +131,16 @@ def run_test(count: int, days: int, clear: bool, isolate: bool) -> TestResult:
             except Exception as exc:  # noqa: BLE001
                 failed += 1
                 db.rollback()
-                print(f'[WARN] code={code} failed: {exc}')
+                print(f'[WARN] symbol={symbol} failed: {exc}')
 
-        return TestResult(selected=len(codes), success=success, failed=failed, records=records)
+        return TestResult(selected=len(symbols), success=success, failed=failed, records=records)
     finally:
         db.close()
 
 
 def main() -> None:
     """CLI entrypoint.
-    
+
     python -m scripts.test_sync_subset --count 10 --days 20
 
     2026-03-11 22:36:57 - sql_client - INFO - 获取数据库服务器地址成功

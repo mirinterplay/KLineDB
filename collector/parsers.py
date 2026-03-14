@@ -22,11 +22,11 @@ def _to_decimal(value: str | int | float | None, default: str = '0') -> Decimal:
         return Decimal(default)
 
 
-def parse_kline_row(code: str, fq: str, row: list[str]) -> dict:
+def parse_kline_row(symbol: str, fq: str, row: list[str]) -> dict:
     """Parse one raw K-line row into internal dictionary.
 
     Args:
-        code: Stock code.
+        symbol: Stock symbol.
         fq: Adjustment type.
         row: Raw provider row in fixed order.
 
@@ -36,7 +36,7 @@ def parse_kline_row(code: str, fq: str, row: list[str]) -> dict:
     # [日期,开盘,收盘,最高,最低,成交量,成交额,振幅,涨跌幅,涨跌额,换手率]
     trade_date = datetime.strptime(row[0], '%Y-%m-%d').date()
     return {
-        'code': code,
+        'symbol': symbol,
         'trade_date': trade_date,
         'fq': fq,
         'open': _to_decimal(row[1]),

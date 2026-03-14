@@ -70,7 +70,7 @@ def _build_kline_progress_logger(task_name: str):
         success = int(payload.get('success', 0) or 0)
         failed = int(payload.get('failed', 0) or 0)
         records = int(payload.get('records', 0) or 0)
-        code = payload.get('code')
+        symbol = payload.get('symbol')
         err = payload.get('error')
         done = bool(payload.get('done'))
         aborted = bool(payload.get('aborted'))
@@ -94,7 +94,7 @@ def _build_kline_progress_logger(task_name: str):
 
         if err:
             logger.warning(
-                '[%s] 进度 %s/%s (%s%%) success=%s failed=%s records=%s code=%s error=%s',
+                '[%s] 进度 %s/%s (%s%%) success=%s failed=%s records=%s symbol=%s error=%s',
                 task_name,
                 processed,
                 total,
@@ -102,12 +102,12 @@ def _build_kline_progress_logger(task_name: str):
                 success,
                 failed,
                 records,
-                code,
+                symbol,
                 err,
             )
         else:
             logger.info(
-                '[%s] 进度 %s/%s (%s%%) success=%s failed=%s records=%s last_code=%s',
+                '[%s] 进度 %s/%s (%s%%) success=%s failed=%s records=%s last_symbol=%s',
                 task_name,
                 processed,
                 total,
@@ -115,7 +115,7 @@ def _build_kline_progress_logger(task_name: str):
                 success,
                 failed,
                 records,
-                code,
+                symbol,
             )
 
         last_logged_percent = max(last_logged_percent, percent)
@@ -147,7 +147,7 @@ def _build_stock_list_progress_logger(task_name: str):
         updated = int(payload.get('updated', 0) or 0)
         invalid = int(payload.get('invalid', 0) or 0)
         delisted = int(payload.get('delisted', 0) or 0)
-        code = payload.get('code')
+        symbol = payload.get('symbol')
         done = bool(payload.get('done'))
 
         if total <= 0:
@@ -161,7 +161,7 @@ def _build_stock_list_progress_logger(task_name: str):
             return
 
         logger.info(
-            '[%s] 进度 %s/%s (%s%%) inserted=%s updated=%s invalid=%s delisted=%s last_code=%s',
+            '[%s] 进度 %s/%s (%s%%) inserted=%s updated=%s invalid=%s delisted=%s last_symbol=%s',
             task_name,
             processed,
             total,
@@ -170,7 +170,7 @@ def _build_stock_list_progress_logger(task_name: str):
             updated,
             invalid,
             delisted,
-            code,
+            symbol,
         )
         last_logged_percent = max(last_logged_percent, percent)
 

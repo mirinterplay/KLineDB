@@ -14,7 +14,7 @@ router = APIRouter(prefix='/kline', tags=['kline'])
 
 @router.get('', response_model=KlineResponse)
 def get_kline(
-    code: str = Query(..., description='股票代码', examples=['600519']),
+    symbol: str = Query(..., description='股票代码', examples=['600519']),
     start: date | None = Query(None, description='开始日期 YYYY-MM-DD', examples=['2024-01-01']),
     end: date | None = Query(None, description='结束日期 YYYY-MM-DD', examples=['2024-12-31']),
     fq: str = Query('前复权', description='复权类型', examples=['前复权']),
@@ -26,7 +26,7 @@ def get_kline(
     """Query daily K-line data for one stock.
 
     Args:
-        code: Stock code.
+        symbol: Stock symbol.
         start: Optional inclusive start date.
         end: Optional inclusive end date.
         fq: Adjustment type.
@@ -39,11 +39,11 @@ def get_kline(
         K-line response payload.
     """
     if ktype != 'day':
-        return KlineResponse(code=code, fq=fq, total=0, count=0, page=page, page_size=page_size, items=[])
+        return KlineResponse(symbol=symbol, fq=fq, total=0, count=0, page=page, page_size=page_size, items=[])
 
     service = KlineService(db)
     rows, total = service.get_kline(
-        code=code,
+        symbol=symbol,
         start=start,
         end=end,
         fq=fq,
@@ -52,7 +52,7 @@ def get_kline(
     )
     items = [KlineItem.model_validate(row) for row in rows]
     return KlineResponse(
-        code=code,
+        symbol=symbol,
         fq=fq,
         total=total,
         count=len(items),

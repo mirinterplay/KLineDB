@@ -17,7 +17,7 @@ router = APIRouter(tags=['contract'])
 _SUPPORTED_FREQ = {'day', '1d'}
 _SUPPORTED_ADJUST = {'none', 'qfq', 'hfq'}
 _ALLOWED_FIELDS = {
-    'code',
+    'symbol',
     'trade_date',
     'open',
     'close',
@@ -31,7 +31,7 @@ _ALLOWED_FIELDS = {
     'turnover_rate',
     'fq',
 }
-_DEFAULT_FIELDS = ['trade_date', 'code', 'open', 'high', 'low', 'close', 'volume', 'amount']
+_DEFAULT_FIELDS = ['trade_date', 'symbol', 'open', 'high', 'low', 'close', 'volume', 'amount']
 
 
 def _split_symbols(symbols: str | None) -> list[str]:
@@ -66,7 +66,7 @@ def get_kline_multi(
     end: date = Query(..., examples=['2024-12-31']),
     freq: str = Query('1d', description='仅支持 1d/day', examples=['1d']),
     adjust: str = Query('qfq', description='none/qfq/hfq', examples=['qfq']),
-    fields: str | None = Query(None, description='字段列表，逗号分隔', examples=['trade_date,code,open,high,low,close,volume']),
+    fields: str | None = Query(None, description='字段列表，逗号分隔', examples=['trade_date,symbol,open,high,low,close,volume']),
     db: Session = Depends(get_db_session),
 ):
     """Return multi-symbol K-line rows in tabular format."""
@@ -93,7 +93,7 @@ def get_kline_by_date(
     symbols: str | None = Query(None, description='股票代码列表，逗号分隔', examples=['600519,000001']),
     freq: str = Query('1d', description='仅支持 1d/day', examples=['1d']),
     adjust: str = Query('qfq', description='none/qfq/hfq', examples=['qfq']),
-    fields: str | None = Query(None, description='字段列表，逗号分隔', examples=['trade_date,code,open,high,low,close,volume']),
+    fields: str | None = Query(None, description='字段列表，逗号分隔', examples=['trade_date,symbol,open,high,low,close,volume']),
     db: Session = Depends(get_db_session),
 ):
     """Return one-day cross-sectional K-line rows."""
@@ -122,7 +122,7 @@ def get_kline_panel(
             'end': '2024-12-31',
             'freq': '1d',
             'adjust': 'qfq',
-            'fields': ['trade_date', 'code', 'open', 'high', 'low', 'close', 'volume'],
+            'fields': ['trade_date', 'symbol', 'open', 'high', 'low', 'close', 'volume'],
         },
     ),
     db: Session = Depends(get_db_session),
@@ -225,14 +225,14 @@ def prev_trade_day(
     return NearestTradeDayResponse(date=date_, trade_day=svc.prev_trade_day(date_))
 
 
-@router.get('/stocks/{code}')
+@router.get('/stocks/{symbol}')
 def get_stock_info(
-    code: str = Path(..., examples=['600519']),
+    symbol: str = Path(..., examples=['600519']),
     db: Session = Depends(get_db_session),
 ):
     """Return single stock metadata for KLineAPI stock_info call."""
     svc = ContractService(db)
-    payload = svc.get_stock_info(code=code)
+    payload = svc.get_stock_info(symbol=symbol)
     if payload is None:
         raise HTTPException(status_code=404, detail='stock not found')
     return payload

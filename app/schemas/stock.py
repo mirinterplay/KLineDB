@@ -9,7 +9,7 @@ class StockItem(BaseModel):
     """Single stock metadata item returned by API.
 
     Attributes:
-        code: Stock code.
+        symbol: Stock symbol.
         name: Stock name.
         cate: Security category.
         exchange: Exchange identifier.
@@ -19,7 +19,7 @@ class StockItem(BaseModel):
         kline_count: Number of related K-line rows.
     """
 
-    code: str
+    symbol: str
     name: str
     cate: str
     exchange: str | None

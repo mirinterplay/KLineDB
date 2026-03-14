@@ -7,7 +7,7 @@ tracking.
 from datetime import date, datetime
 
 from sqlalchemy import Date, DateTime, Integer, String, Text
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, mapped_column, synonym
 
 from app.db.base import Base
 
@@ -17,7 +17,8 @@ class StockBasic(Base):
 
     Attributes:
         id: Surrogate primary key.
-        code: Stock code.
+        symbol: Stock symbol.
+        code: Backward-compatible alias to ``symbol``.
         name: Stock name.
         cate: Security category, default ``stock``.
         exchange: Exchange identifier, such as SH/SZ.
@@ -32,7 +33,10 @@ class StockBasic(Base):
     __tablename__ = 'stock_basic'
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    code: Mapped[str] = mapped_column(String(16), unique=True, index=True)
+    symbol: Mapped[str] = mapped_column(String(16), unique=True, index=True)
+    # Keep legacy attribute name for compatibility while DB column is symbol.
+    code = synonym('symbol')
+
     name: Mapped[str] = mapped_column(String(64), default='')
     cate: Mapped[str] = mapped_column(String(16), default='stock')
     exchange: Mapped[str | None] = mapped_column(String(16), nullable=True)

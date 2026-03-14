@@ -23,7 +23,7 @@ class KlineCollector:
 
     def fetch_kline_rows(
         self,
-        code: str,
+        symbol: str,
         cate: str = 'stock',
         fq: str | None = None,
         kline_type: str | None = None,
@@ -32,7 +32,7 @@ class KlineCollector:
         """Fetch and parse K-line rows for one stock.
 
         Args:
-            code: Stock code.
+            symbol: Stock symbol.
             cate: Security category.
             fq: Adjustment type. Uses default when ``None``.
             kline_type: K-line type. Uses default when ``None``.
@@ -45,8 +45,8 @@ class KlineCollector:
         kline_type = kline_type or settings.default_type
         limit = limit or settings.increment_limit
 
-        resp = self.client.kline(code=code, cate=cate, fq=fq, kline_type=kline_type, limit=limit)
+        resp = self.client.kline(code=symbol, cate=cate, fq=fq, kline_type=kline_type, limit=limit)
         data = resp.get('data', {})
         items = data.get('list', [])
-        rows = [parse_kline_row(code=code, fq=fq, row=row) for row in items]
+        rows = [parse_kline_row(symbol=symbol, fq=fq, row=row) for row in items]
         return rows

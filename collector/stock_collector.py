@@ -24,7 +24,7 @@ class StockCollector:
         """Fetch stock universe from provider industry interface.
 
         Returns:
-            Normalized stock dictionaries including code, name and industry.
+            Normalized stock dictionaries including symbol, name and industry.
         """
         response = self.client.industry()
         data = response.get('data', {})
@@ -47,21 +47,21 @@ class StockCollector:
                 logger.warning('Short stock row at index=%s: %r', index, row)
                 continue
 
-            code = str(row[0]).strip()
+            symbol = str(row[0]).strip()
             name = str(row[1]).strip()
             industry = str(row[2]).strip() if len(row) > 2 else ''
             float_shares = str(row[3]).strip() if len(row) > 3 else ''
-            if not code:
+            if not symbol:
                 invalid_rows += 1
-                logger.warning('Empty-code stock row at index=%s: %r', index, row)
+                logger.warning('Empty-symbol stock row at index=%s: %r', index, row)
                 continue
 
             stocks.append(
                 {
-                    'code': code,
+                    'symbol': symbol,
                     'name': name,
                     'cate': 'stock',
-                    'exchange': _guess_exchange(code),
+                    'exchange': _guess_exchange(symbol),
                     'remark': f'industry={industry};float_shares={float_shares}',
                 }
             )
@@ -72,17 +72,17 @@ class StockCollector:
         return stocks
 
 
-def _guess_exchange(code: str) -> str | None:
-    """Infer exchange from Chinese A-share code prefix.
+def _guess_exchange(symbol: str) -> str | None:
+    """Infer exchange from Chinese A-share symbol prefix.
 
     Args:
-        code: Stock code.
+        symbol: Stock symbol.
 
     Returns:
-        ``SH`` for Shanghai codes, ``SZ`` for Shenzhen codes, else ``None``.
+        ``SH`` for Shanghai symbols, ``SZ`` for Shenzhen symbols, else ``None``.
     """
-    if code.startswith(('600', '601', '603', '605', '688', '689', '900')):
+    if symbol.startswith(('600', '601', '603', '605', '688', '689', '900')):
         return 'SH'
-    if code.startswith(('000', '001', '002', '003', '300', '301', '200')):
+    if symbol.startswith(('000', '001', '002', '003', '300', '301', '200')):
         return 'SZ'
     return None

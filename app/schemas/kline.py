@@ -9,7 +9,7 @@ class KlineItem(BaseModel):
     """Single K-line data item returned by API.
 
     Attributes:
-        code: Stock code.
+        symbol: Stock symbol.
         trade_date: Trading date.
         fq: Adjustment type.
         open: Opening price.
@@ -26,7 +26,7 @@ class KlineItem(BaseModel):
 
     model_config = ConfigDict(from_attributes=True)
 
-    code: str
+    symbol: str
     trade_date: date
     fq: str
     open: float
@@ -45,7 +45,7 @@ class KlineResponse(BaseModel):
     """Response payload for K-line query API.
 
     Attributes:
-        code: Stock code.
+        symbol: Stock symbol.
         fq: Adjustment type.
         total: Total number of matched rows.
         count: Number of returned items in current page.
@@ -54,7 +54,7 @@ class KlineResponse(BaseModel):
         items: K-line data items.
     """
 
-    code: str
+    symbol: str
     fq: str
     total: int
     count: int

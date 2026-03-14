@@ -41,8 +41,8 @@ class ContractService:
         return reverse.get(fq, 'qfq')
 
     @staticmethod
-    def _normalize_codes(codes: list[str]) -> list[str]:
-        uniq = sorted({c.strip() for c in codes if c and c.strip()})
+    def _normalize_symbols(symbols: list[str]) -> list[str]:
+        uniq = sorted({s.strip() for s in symbols if s and s.strip()})
         return uniq
 
     @staticmethod
@@ -69,8 +69,8 @@ class ContractService:
                 vals.append(val)
         return vals
 
-    def _validate_codes(self, codes: list[str]) -> list[str]:
-        normalized = self._normalize_codes(codes)
+    def _validate_symbols(self, symbols: list[str]) -> list[str]:
+        normalized = self._normalize_symbols(symbols)
         if len(normalized) > self.MAX_SYMBOLS:
             raise ValueError(f'too many symbols, max is {self.MAX_SYMBOLS}')
         return normalized
@@ -84,9 +84,9 @@ class ContractService:
         fields: list[str],
     ) -> dict:
         """Return multi-symbol kline data in tabular format."""
-        symbols = self._validate_codes(symbols)
+        symbols = self._validate_symbols(symbols)
         fq = self.map_adjust_to_fq(adjust)
-        rows = self.kline_repo.query_multi_kline(codes=symbols, start=start, end=end, fq=fq)
+        rows = self.kline_repo.query_multi_kline(symbols=symbols, start=start, end=end, fq=fq)
         data = [self._row_by_fields(row, fields=fields) for row in rows]
         return {
             'columns': fields,
@@ -106,12 +106,12 @@ class ContractService:
         fields: list[str],
     ) -> dict:
         """Return cross-sectional kline data for one date."""
-        symbols = self._validate_codes(symbols)
+        symbols = self._validate_symbols(symbols)
         fq = self.map_adjust_to_fq(adjust)
         rows = self.kline_repo.query_kline_by_date(
             trade_date=trade_date,
             fq=fq,
-            codes=symbols or None,
+            symbols=symbols or None,
         )
         data = [self._row_by_fields(row, fields=fields) for row in rows]
         return {
@@ -162,13 +162,13 @@ class ContractService:
         """Get previous trade day."""
         return self.kline_repo.get_prev_trade_day(day=day)
 
-    def get_stock_info(self, code: str) -> dict | None:
+    def get_stock_info(self, symbol: str) -> dict | None:
         """Return one stock metadata dict for contract endpoint."""
-        stock = self.stock_repo.get_by_code(code)
+        stock = self.stock_repo.get_by_symbol(symbol)
         if stock is None:
             return None
         return {
-            'code': stock.code,
+            'symbol': stock.symbol,
             'name': stock.name,
             'cate': stock.cate,
             'exchange': stock.exchange,

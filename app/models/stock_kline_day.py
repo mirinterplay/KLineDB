@@ -6,7 +6,7 @@ Stores OHLCV and related indicators for each stock and trade date.
 from datetime import date, datetime
 
 from sqlalchemy import Date, DateTime, Integer, Numeric, String, UniqueConstraint
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, mapped_column, synonym
 
 from app.db.base import Base
 
@@ -16,7 +16,8 @@ class StockKlineDay(Base):
 
     Attributes:
         id: Surrogate primary key.
-        code: Stock code.
+        symbol: Stock symbol.
+        code: Backward-compatible alias to ``symbol``.
         trade_date: Trading date.
         fq: Adjustment type.
         open: Opening price.
@@ -35,11 +36,14 @@ class StockKlineDay(Base):
 
     __tablename__ = 'stock_kline_day'
     __table_args__ = (
-        UniqueConstraint('code', 'trade_date', 'fq', name='uq_code_date_fq'),
+        UniqueConstraint('symbol', 'trade_date', 'fq', name='uq_symbol_date_fq'),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    code: Mapped[str] = mapped_column(String(16), index=True)
+    symbol: Mapped[str] = mapped_column(String(16), index=True)
+    # Keep legacy attribute name for compatibility while DB column is symbol.
+    code = synonym('symbol')
+
     trade_date: Mapped[date] = mapped_column(Date, index=True)
     fq: Mapped[str] = mapped_column(String(16), default='前复权')
 

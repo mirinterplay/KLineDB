@@ -1,5 +1,5 @@
-"""Application package for KLineDB.
+"""KLine data infrastructure package.
 
-This package contains the API layer, data models, services, and infrastructure
+This package contains application modules, collectors, scheduler integration and
 code used to ingest and query A-share K-line market data.
 """

@@ -21,44 +21,56 @@ class StockRepository:
     def __init__(self, db: Session) -> None:
         self.db = db
 
-    def list_active_codes(self) -> list[str]:
-        """List active stock codes.
+    def list_active_symbols(self) -> list[str]:
+        """List active stock symbols.
 
         Returns:
-            A list of stock codes with status ``1``.
+            A list of stock symbols with status ``1``.
         """
-        stmt = select(StockBasic.code).where(StockBasic.status == 1)
+        stmt = select(StockBasic.symbol).where(StockBasic.status == 1)
         return [row[0] for row in self.db.execute(stmt).all()]
 
-    def get_by_code(self, code: str) -> StockBasic | None:
-        """Get stock metadata by code.
+    def list_active_codes(self) -> list[str]:
+        """Backward-compatible alias of ``list_active_symbols``."""
+        return self.list_active_symbols()
+
+    def get_by_symbol(self, symbol: str) -> StockBasic | None:
+        """Get stock metadata by symbol.
 
         Args:
-            code: Stock code.
+            symbol: Stock symbol.
 
         Returns:
             Matching ``StockBasic`` record if found, otherwise ``None``.
         """
-        stmt = select(StockBasic).where(StockBasic.code == code)
+        stmt = select(StockBasic).where(StockBasic.symbol == symbol)
         return self.db.execute(stmt).scalar_one_or_none()
 
-    def list_by_codes(self, codes: list[str]) -> list[StockBasic]:
-        """List stock metadata by code set.
+    def get_by_code(self, code: str) -> StockBasic | None:
+        """Backward-compatible alias of ``get_by_symbol``."""
+        return self.get_by_symbol(code)
+
+    def list_by_symbols(self, symbols: list[str]) -> list[StockBasic]:
+        """List stock metadata by symbol set.
 
         Args:
-            codes: Stock codes.
+            symbols: Stock symbols.
 
         Returns:
-            Matched stock records ordered by code.
+            Matched stock records ordered by symbol.
         """
-        if not codes:
+        if not symbols:
             return []
-        stmt = select(StockBasic).where(StockBasic.code.in_(codes)).order_by(StockBasic.code.asc())
+        stmt = select(StockBasic).where(StockBasic.symbol.in_(symbols)).order_by(StockBasic.symbol.asc())
         return self.db.execute(stmt).scalars().all()
+
+    def list_by_codes(self, codes: list[str]) -> list[StockBasic]:
+        """Backward-compatible alias of ``list_by_symbols``."""
+        return self.list_by_symbols(codes)
 
     def upsert(
         self,
-        code: str,
+        symbol: str,
         name: str = '',
         cate: str = 'stock',
         exchange: str | None = None,
@@ -70,7 +82,7 @@ class StockRepository:
         """Insert or update a stock metadata record.
 
         Args:
-            code: Stock code.
+            symbol: Stock symbol.
             name: Stock name.
             cate: Security category.
             exchange: Exchange identifier.
@@ -82,10 +94,10 @@ class StockRepository:
         Returns:
             The created or updated ``StockBasic`` object.
         """
-        stock = self.get_by_code(code)
+        stock = self.get_by_symbol(symbol)
         if stock is None:
             stock = StockBasic(
-                code=code,
+                symbol=symbol,
                 name=name,
                 cate=cate,
                 exchange=exchange,
@@ -106,11 +118,11 @@ class StockRepository:
         stock.remark = remark
         return stock
 
-    def mark_delisted_codes(self, alive_codes: set[str]) -> int:
-        """Mark missing active codes as delisted.
+    def mark_delisted_symbols(self, alive_symbols: set[str]) -> int:
+        """Mark missing active symbols as delisted.
 
         Args:
-            alive_codes: Codes present in the latest provider stock list.
+            alive_symbols: Symbols present in the latest provider stock list.
 
         Returns:
             Number of records updated from active to delisted.
@@ -119,8 +131,12 @@ class StockRepository:
         active = self.db.execute(stmt).scalars().all()
         changed = 0
         for stock in active:
-            if stock.code not in alive_codes:
+            if stock.symbol not in alive_symbols:
                 stock.status = 0
                 stock.delist_date = date.today()
                 changed += 1
         return changed
+
+    def mark_delisted_codes(self, alive_codes: set[str]) -> int:
+        """Backward-compatible alias of ``mark_delisted_symbols``."""
+        return self.mark_delisted_symbols(alive_codes)

@@ -36,7 +36,7 @@ KLineDB
 
 2. `stock_kline_day`
 - 日线 OHLCV（含前后复权区分）
-- 唯一键：`(code, trade_date, fq)`
+- 唯一键：`(symbol, trade_date, fq)`
 
 3. `sync_task_config`
 - 任务配置（任务类型、cron、是否启用）
@@ -128,7 +128,7 @@ GET /healthz
 
 2. 查询 K 线
 ```http
-GET /kline?code=600519&start=2025-01-01&end=2026-03-11&fq=前复权&ktype=day&page=1&page_size=200
+GET /kline?symbol=600519&start=2025-01-01&end=2026-03-11&fq=前复权&ktype=day&page=1&page_size=200
 ```
 
 3. 股票列表
@@ -144,13 +144,13 @@ POST /sync/kline/increment
 POST /sync/test/clear  # 测试环境，需 ALLOW_TEST_DATA_RESET=true
 ```
 
-`/sync/kline/full` 与 `/sync/kline/increment` 已禁用 `codes` 参数，仅支持全市场活跃股票同步。
+`/sync/kline/full` 与 `/sync/kline/increment` 已禁用按股票列表传参（`symbols`/`codes`），仅支持全市场活跃股票同步。
 
 ## 7. 注意事项
 
 - 股票列表同步当前使用 `industry()` 接口（`sqlclient.industry()`），并将行业、流通股数写入 `remark` 字段。
 - `SyncService` 使用线程池并发拉取行情，MySQL 写入在主线程统一执行，避免 SQLAlchemy 会话跨线程问题。
-- K 线同步响应会返回 `processed`、`failed_codes`、`aborted` 字段，便于故障定位与补跑。
+- K 线同步响应会返回 `processed`、`failed_symbols`、`aborted` 字段，便于故障定位与补跑。
 - 当 K 线请求连续失败达到阈值（`max(10, MAX_WORKERS*3)`）时，同步会提前终止以避免持续无效请求。
 - 如果你后续需要支持 `bond/etf/index`，可复用同一套表结构，按 `cate` 字段分层同步。
 
@@ -160,7 +160,7 @@ POST /sync/test/clear  # 测试环境，需 ALLOW_TEST_DATA_RESET=true
 
 ## 8. 历史归档 JSON 导入（离线补数）
 
-当你有本地历史档案（如 `data/<year>/<code>.json`）时，可直接导入到 `stock_kline_day`：
+当你有本地历史档案（如 `data/<year>/<symbol>.json`）时，可直接导入到 `stock_kline_day`：
 
 ```bash
 python -m scripts.import_archive_kline \
@@ -175,7 +175,7 @@ python -m scripts.import_archive_kline \
 - 其余字段（`amount/amplitude/pct_change/change/turnover_rate`）按 `0` 回填。
 
 常用参数：
-- `--codes-file codes.txt`：按文件指定股票代码（一行一个）
+- `--symbols-file symbols.txt`：按文件指定股票代码（一行一个，兼容 `--codes-file`）
 - `--dry-run`：只解析不写库
 - `--batch-size 2000`：批量写入大小
 - `--fq 前复权`：设置导入记录的 `fq`
