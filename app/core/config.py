@@ -22,7 +22,8 @@ class Settings(BaseSettings):
         app_name: Service display name.
         env: Runtime environment label.
         api_host: Host address for FastAPI server.
-        api_port: Port number for FastAPI server.
+        api_port: Port number for query FastAPI server.
+        sync_api_port: Port number for sync FastAPI server.
         timezone: System timezone for scheduler jobs.
         mysql_host: MySQL host.
         mysql_port: MySQL port.
@@ -53,6 +54,7 @@ class Settings(BaseSettings):
     env: Literal['dev', 'test', 'prod'] = Field(default='dev', alias='ENV')
     api_host: str = Field(default='0.0.0.0', alias='API_HOST')
     api_port: int = Field(default=8000, alias='API_PORT')
+    sync_api_port: int = Field(default=8001, alias='SYNC_API_PORT')
     timezone: str = Field(default='Asia/Shanghai', alias='TIMEZONE')
 
     mysql_host: str = Field(default='127.0.0.1', alias='MYSQL_HOST')

@@ -11,7 +11,8 @@
 ```text
 KLineDB
 ├── app
-│   ├── api/routes            # FastAPI 路由
+│   ├── api/routes            # 查询 FastAPI 路由
+│   ├── sync_api/routes       # 同步 FastAPI 路由
 │   ├── core                  # 配置
 │   ├── db                    # SQLAlchemy 会话和建表
 │   ├── models                # ORM 模型
@@ -21,7 +22,8 @@ KLineDB
 ├── collector                 # 外部数据源采集
 ├── scheduler                 # APScheduler 定时任务
 ├── scripts/bootstrap.py      # 初始化数据库和默认任务
-├── main.py                   # FastAPI 入口
+├── main.py                   # 查询 FastAPI 入口（默认 8000）
+├── main_sync.py              # 同步 FastAPI 入口（默认 8001）
 └── requirements.txt
 ```
 
@@ -81,13 +83,19 @@ cp .env.example .env
 python -m scripts.bootstrap
 ```
 
-### 4.4 启动 API
+### 4.4 启动查询 API
 
 ```bash
 python main.py
 ```
 
-### 4.5 启动调度器
+### 4.5 启动同步 API
+
+```bash
+python main_sync.py
+```
+
+### 4.6 启动调度器
 
 ```bash
 python -m scheduler.scheduler
