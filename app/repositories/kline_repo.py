@@ -5,7 +5,7 @@ Provides upsert and query operations on daily K-line table.
 
 from datetime import date
 
-from sqlalchemy import Select, func, select
+from sqlalchemy import Select, and_, func, select
 from sqlalchemy.dialects.mysql import insert
 from sqlalchemy.orm import Session
 
@@ -130,3 +130,137 @@ class KlineRepository:
         offset = (page - 1) * page_size
         stmt = stmt.order_by(StockKlineDay.trade_date.desc()).offset(offset).limit(page_size)
         return self.db.execute(stmt).scalars().all()
+
+    def query_multi_kline(
+        self,
+        codes: list[str],
+        start: date | None,
+        end: date | None,
+        fq: str,
+    ) -> list[StockKlineDay]:
+        """Query K-line rows for multiple stocks in one date range.
+
+        Args:
+            codes: Stock code list.
+            start: Inclusive start date.
+            end: Inclusive end date.
+            fq: Adjustment type.
+
+        Returns:
+            Ordered K-line rows by date then code.
+        """
+        if not codes:
+            return []
+
+        stmt: Select = select(StockKlineDay).where(
+            StockKlineDay.code.in_(codes),
+            StockKlineDay.fq == fq,
+        )
+        if start:
+            stmt = stmt.where(StockKlineDay.trade_date >= start)
+        if end:
+            stmt = stmt.where(StockKlineDay.trade_date <= end)
+
+        stmt = stmt.order_by(StockKlineDay.trade_date.asc(), StockKlineDay.code.asc())
+        return self.db.execute(stmt).scalars().all()
+
+    def query_kline_by_date(
+        self,
+        trade_date: date,
+        fq: str,
+        codes: list[str] | None = None,
+    ) -> list[StockKlineDay]:
+        """Query cross-sectional K-line rows for one trading day.
+
+        Args:
+            trade_date: Trading date.
+            fq: Adjustment type.
+            codes: Optional stock code filter.
+
+        Returns:
+            Matched rows ordered by code.
+        """
+        stmt: Select = select(StockKlineDay).where(
+            StockKlineDay.trade_date == trade_date,
+            StockKlineDay.fq == fq,
+        )
+        if codes:
+            stmt = stmt.where(StockKlineDay.code.in_(codes))
+
+        stmt = stmt.order_by(StockKlineDay.code.asc())
+        return self.db.execute(stmt).scalars().all()
+
+    def list_trade_days(
+        self,
+        start: date,
+        end: date,
+    ) -> list[date]:
+        """List distinct trade days from market data.
+
+        Args:
+            start: Inclusive start date.
+            end: Inclusive end date.
+
+        Returns:
+            Sorted trade-day list.
+        """
+        stmt = (
+            select(StockKlineDay.trade_date)
+            .where(
+                and_(
+                    StockKlineDay.trade_date >= start,
+                    StockKlineDay.trade_date <= end,
+                )
+            )
+            .group_by(StockKlineDay.trade_date)
+            .order_by(StockKlineDay.trade_date.asc())
+        )
+        return [row[0] for row in self.db.execute(stmt).all()]
+
+    def has_trade_day(self, day: date) -> bool:
+        """Check whether a date exists in market data.
+
+        Args:
+            day: Date to check.
+
+        Returns:
+            ``True`` if at least one K-line row exists.
+        """
+        stmt = select(func.count()).select_from(StockKlineDay).where(StockKlineDay.trade_date == day)
+        return bool(self.db.execute(stmt).scalar_one() or 0)
+
+    def get_next_trade_day(self, day: date) -> date | None:
+        """Get nearest trade day after input date.
+
+        Args:
+            day: Anchor date.
+
+        Returns:
+            Next trade day if present.
+        """
+        stmt = (
+            select(StockKlineDay.trade_date)
+            .where(StockKlineDay.trade_date > day)
+            .group_by(StockKlineDay.trade_date)
+            .order_by(StockKlineDay.trade_date.asc())
+            .limit(1)
+        )
+        return self.db.execute(stmt).scalar_one_or_none()
+
+    def get_prev_trade_day(self, day: date) -> date | None:
+        """Get nearest trade day before input date.
+
+        Args:
+            day: Anchor date.
+
+        Returns:
+            Previous trade day if present.
+        """
+        stmt = (
+            select(StockKlineDay.trade_date)
+            .where(StockKlineDay.trade_date < day)
+            .group_by(StockKlineDay.trade_date)
+            .order_by(StockKlineDay.trade_date.desc())
+            .limit(1)
+        )
+        return self.db.execute(stmt).scalar_one_or_none()

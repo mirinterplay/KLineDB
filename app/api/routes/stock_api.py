@@ -12,9 +12,9 @@ router = APIRouter(prefix='/stocks', tags=['stocks'])
 
 @router.get('', response_model=StockListResponse)
 def list_stocks(
-    status: int | None = Query(1, description='1=上市,0=退市, null=全部'),
-    limit: int = Query(5000, ge=1, le=20000),
-    offset: int = Query(0, ge=0),
+    status: int | None = Query(1, description='1=上市,0=退市, null=全部', examples=[1]),
+    limit: int = Query(5000, ge=1, le=20000, examples=[100]),
+    offset: int = Query(0, ge=0, examples=[0]),
     db: Session = Depends(get_db_session),
 ):
     """List stocks with optional status filter.

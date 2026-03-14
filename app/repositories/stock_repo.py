@@ -42,6 +42,20 @@ class StockRepository:
         stmt = select(StockBasic).where(StockBasic.code == code)
         return self.db.execute(stmt).scalar_one_or_none()
 
+    def list_by_codes(self, codes: list[str]) -> list[StockBasic]:
+        """List stock metadata by code set.
+
+        Args:
+            codes: Stock codes.
+
+        Returns:
+            Matched stock records ordered by code.
+        """
+        if not codes:
+            return []
+        stmt = select(StockBasic).where(StockBasic.code.in_(codes)).order_by(StockBasic.code.asc())
+        return self.db.execute(stmt).scalars().all()
+
     def upsert(
         self,
         code: str,

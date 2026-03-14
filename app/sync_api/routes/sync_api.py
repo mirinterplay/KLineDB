@@ -87,10 +87,10 @@ def sync_kline_increment(
 
 @router.post('/test/clear')
 def clear_test_data(
-    clear_stock_basic: bool = Query(True, description='是否清空 stock_basic'),
-    clear_kline: bool = Query(True, description='是否清空 stock_kline_day'),
-    clear_logs: bool = Query(True, description='是否清空 data_sync_log'),
-    clear_tasks: bool = Query(False, description='是否清空 sync_task_config'),
+    clear_stock_basic: bool = Query(True, description='是否清空 stock_basic', examples=[True]),
+    clear_kline: bool = Query(True, description='是否清空 stock_kline_day', examples=[True]),
+    clear_logs: bool = Query(True, description='是否清空 data_sync_log', examples=[True]),
+    clear_tasks: bool = Query(False, description='是否清空 sync_task_config', examples=[False]),
     db: Session = Depends(get_db_session),
 ):
     """Clear test data tables.

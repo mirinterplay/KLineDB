@@ -7,6 +7,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
+from app.api.routes.contract_api import router as contract_router
 from app.api.routes.kline_api import router as kline_router
 from app.api.routes.stock_api import router as stock_router
 from app.core.config import get_settings
@@ -29,6 +30,7 @@ async def lifespan(_: FastAPI):
 app = FastAPI(title=f'{settings.app_name} Query API', lifespan=lifespan)
 app.include_router(kline_router)
 app.include_router(stock_router)
+app.include_router(contract_router)
 
 
 @app.get('/healthz')

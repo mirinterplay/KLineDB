@@ -14,13 +14,13 @@ router = APIRouter(prefix='/kline', tags=['kline'])
 
 @router.get('', response_model=KlineResponse)
 def get_kline(
-    code: str = Query(..., description='股票代码'),
-    start: date | None = Query(None, description='开始日期 YYYY-MM-DD'),
-    end: date | None = Query(None, description='结束日期 YYYY-MM-DD'),
-    fq: str = Query('前复权', description='复权类型'),
-    ktype: str = Query('day', description='K线类型，目前仅支持 day'),
-    page: int = Query(1, ge=1, description='页码，从 1 开始'),
-    page_size: int = Query(200, ge=1, le=1000, description='每页条数，默认 200'),
+    code: str = Query(..., description='股票代码', examples=['600519']),
+    start: date | None = Query(None, description='开始日期 YYYY-MM-DD', examples=['2024-01-01']),
+    end: date | None = Query(None, description='结束日期 YYYY-MM-DD', examples=['2024-12-31']),
+    fq: str = Query('前复权', description='复权类型', examples=['前复权']),
+    ktype: str = Query('day', description='K线类型，目前仅支持 day', examples=['day']),
+    page: int = Query(1, ge=1, description='页码，从 1 开始', examples=[1]),
+    page_size: int = Query(200, ge=1, le=1000, description='每页条数，默认 200', examples=[200]),
     db: Session = Depends(get_db_session),
 ):
     """Query daily K-line data for one stock.
